@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [1.2.5] - 2026-12-07
+
+### Fixed
+
+- Fix Up and Down arrow keys in the code editor so the caret moves one visible row at a time, including on wrapped lines and lines with UTF-8 characters. Moving through a shorter line preserves the preferred column until the caret moves horizontally. Thanks to woodyednin for the original fix ([#2](https://github.com/R41z0r/LuaWorkbench/pull/2)).
+
 ## [1.2.4] - 2026-11-17
 
 ### Fixed
