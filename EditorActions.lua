@@ -173,6 +173,28 @@ function A:Navigate(input, key, line, extend)
  return true
 end
 
+local characterStart = '[^\128-\191]'
+
+-- Find the first byte on a visual row and the first byte below it. The
+-- geometry lookup maps continuation bytes back to their complete UTF-8 glyph.
+local function visualBounds(input, first, last, cursor, x)
+ if first >= last then return first,last end
+ local row = E:CaretGeometry(input,x,nil,nil,cursor)
+ if not row then return first,last end
+ local left = input.editBox:GetTextInsets()
+ local function boundary(below)
+  local low,high = first,last
+  while low < high do
+   local mid = math.floor((low+high)/2)
+   local y = E:CaretGeometry(input,left,nil,nil,mid)
+   if not y then return end
+   if y > row or (below and y == row) then low=mid+1 else high=mid end
+  end
+  return low
+ end
+ return boundary(false) or first,boundary(true) or last
+end
+
 function A:Key(input, key)
  if input ~= addon.Query.Console.input then return end
  local state, box = input.queryEditor, input.editBox
@@ -181,33 +203,48 @@ function A:Key(input, key)
  local shift = _G.IsShiftKeyDown and IsShiftKeyDown()
  local source, cursor = input:GetText(), box:GetCursorPosition()
  local meta = _G.IsMetaKeyDown and _G.IsMetaKeyDown()
+ local plainArrow = (key=='UP' or key=='DOWN') and not (ctrl or alt or meta or shift)
+ if not plainArrow then state.goalColumn = nil end
  if _G.IsMacClient and _G.IsMacClient() and not ctrl and ((alt or meta) and (key=='LEFT' or key=='RIGHT') or meta and not alt and (key=='UP' or key=='DOWN')) then
   return self:Navigate(input,key,meta,shift)
  end
- 
- if (key=='UP' or key=='DOWN') and not (ctrl or alt or meta or shift) then
+ if plainArrow then
   local ac = addon.Autocomplete
-  if ac and ac.panel and ac.panel:IsShown() then return end -- let IntelliSense use the arrows
-  local i = cursor
-  while i > 0 and source:sub(i,i) ~= '\n' do i = i-1 end
-  local lineStart, target = i, nil
-  local column = cursor - i
-  -- Still on the spot our last Up/Down left us? Keep using the remembered column.
-  if state.goalCursor == cursor and state.goalColumn then column = state.goalColumn end
-  if key=='UP' then
-   if lineStart == 0 then target = 0 else
-    local prevEnd, j = lineStart-1, lineStart-1
-    while j > 0 and source:sub(j,j) ~= '\n' do j = j-1 end
-    target = math.min(j+column, prevEnd)
-   end
+  if ac and ac.input == input and ac.panel and ac.panel:IsShown() then
+   state.goalColumn = nil
+   return
+  end
+  local first,last = self:Bounds(source,cursor)
+  if source:sub(last,last) == '\n' and last > first then last = last-1 end
+  local rect = state.cursorRect
+  local left = box:GetTextInsets()
+  local x = rect and rect.position == cursor and rect.source == source and rect.x or left
+  first,last = visualBounds(input,first,last,cursor,x)
+  local column = state.goalCursor == cursor and state.goalColumn
+  if not column then
+   local _, count = source:sub(first+1,cursor):gsub(characterStart,'')
+   column = count
+  end
+  local target
+  if key == 'UP' and first == 0 then target = 0
+  elseif key == 'DOWN' and last == #source then target = last
   else
-   local nextStart = source:find('\n', cursor+1, true)
-   if not nextStart then target = #source else
-    local nextEnd = source:find('\n', nextStart+1, true)
-    target = math.min(nextStart+column, nextEnd and nextEnd-1 or #source)
+   local up = key == 'UP'
+   -- At a soft wrap both rows share an insertion offset. At a hard
+   -- break skip the newline before looking up the adjacent row.
+   local at = up and first or last
+   if up and source:sub(at,at) == '\n' then at=at-1
+   elseif not up and source:sub(at+1,at+1) == '\n' then at=at+1 end
+   first,last = self:Bounds(source,at)
+   if last > first and source:sub(last,last) == '\n' then last=last-1 end
+   first,last = visualBounds(input,first,last,at,up and left+1 or left)
+   target = last
+   local count = 0
+   for byte in source:sub(first+1,last):gmatch('()'..characterStart) do
+    if count == column then target=first+byte-1; break end
+    count=count+1
    end
   end
-  
   state.goalColumn, state.goalCursor = column, target
   if self:Selection(input) then box:HighlightText(0,0) end
   box:SetCursorPosition(target)

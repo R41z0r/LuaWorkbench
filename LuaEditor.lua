@@ -530,9 +530,9 @@ end
 -- Native cursor rectangles can accumulate a fractional row advance which is
 -- different from the visible editor rows. Keep the caret and current-row tint
 -- on the same layout as the gutter, without changing the text cursor itself.
-function Editor:CaretGeometry(input, x, y, height)
+function Editor:CaretGeometry(input, x, y, height, position)
  local box, state, layout = input.editBox, input.queryEditor, input.queryLineNumbers
- local source, cursor = box:GetText(), box:GetCursorPosition()
+ local source, cursor = box:GetText(), position or box:GetCursorPosition()
  local font, size, flags = box:GetFont()
  if not layout or layout.source ~= source or layout.font ~= font or layout.size ~= size
   or layout.flags ~= flags or layout.width ~= box:GetWidth() or layout.spacing ~= box:GetSpacing() then return y, height end
@@ -785,6 +785,7 @@ function Editor:SetSource(input, source, cursor, preservePairs)
  if self:IsReadOnly(input) and not (addon.Workspace and addon.Workspace.selecting) then return false end
  local state = input.queryEditor
  if not state then return end
+ state.goalColumn = nil
  if preservePairs then self:UpdateAutoPairs(input,source)
  else state.autoPairs, state.autoPairSource = nil, source end
  state.lineBlock = nil
@@ -863,6 +864,7 @@ function Editor:Attach(input)
   local text = frame:GetText()
   -- Native layout notifications can repeat without changing the source.
   if text == state.source then return end
+  state.goalColumn = nil
   if self:IsReadOnly(input) and not input.setting and text ~= state.source then
    state.busy = true
    frame:SetText(state.source)
@@ -1032,6 +1034,7 @@ function Editor:Attach(input)
   else frame:Insert(string.rep(' ', self:IndentWidth())) end
  end)
  wrap('OnEditFocusLost', function(original, ...)
+  state.goalColumn = nil
   if state.navigationKey then state.navigationKey, state.navigationRange, state.actionLock = nil,nil,nil end
   state.backwardDelete = nil
   if addon.EditorActions and input == addon.Query.Console.input then addon.EditorActions.lineClipboard = nil end
@@ -1107,6 +1110,7 @@ function Editor:Attach(input)
  wrap('OnMouseDown', function(original, frame, button)
   if addon.Autocomplete and addon.Autocomplete.input == input then addon.Autocomplete:Hide() end
   if button == 'LeftButton' then
+   state.goalColumn = nil
    state.lineBlock = nil
    local now = _G.GetTime and _G.GetTime() or 0
    state.doubleClick = state.lastMouseDown and now - state.lastMouseDown < 0.35
