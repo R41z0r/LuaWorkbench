@@ -42,6 +42,7 @@ LuaEditor.lua
 Analysis.lua
 LuaConsole.lua
 UI.lua
+Countdown.lua
 Search.lua
 !!!LuaWorkbench.lua
 Organization.lua
