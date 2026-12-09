@@ -1,5 +1,6 @@
 local _, addon = ...
 local L, UI, Console = addon.L, addon.UI, addon.Query.Console
+local Countdown = addon.ScriptCountdown
 local Workspace = {}
 addon.Workspace = Workspace
 _G.LuaWorkbench = Workspace
@@ -35,8 +36,11 @@ function Workspace:UpdateStatus()
  self:UpdateSaveButtons()
  if addon.Automation then addon.Automation:UpdateControls() end
  if not self.status then return end
- self.status:SetText(((Console.statusText or L.ready):gsub('|', '||')))
+ local statusText = Console.statusText
+ if Countdown.active and not Console.statusFailed then statusText = L.countdownRunning end
+ self.status:SetText(((statusText or L.ready):gsub('|', '||')))
  if Console.statusFailed then self.status:SetTextColor(1, 0.35, 0.38)
+ elseif Countdown.active then self.status:SetTextColor(0.52, 0.72, 0.95)
  elseif Console.statusText then self.status:SetTextColor(0.4, 0.85, 0.57)
  else self.status:SetTextColor(0.6, 0.65, 0.73) end
  self.dirtyDot:SetShown(self.dirty and not self.db.options.dirtyText)
@@ -151,7 +155,12 @@ function Workspace:UpdateClearOnRunIndicator()
  end
  self.clearOnRunHint:ClearAllPoints()
  self.clearOnRunHint:SetPoint('TOPLEFT', 12, -32 - extra); self.clearOnRunHint:SetPoint('TOPRIGHT', -16, -32 - extra)
- self.output.scrollBG:SetPoint('TOPLEFT', self.output.frame, 'TOPLEFT', 6, (enabled and -52 or -34) - extra)
+ local top = (enabled and 52 or 34) + extra
+ if Countdown.active then
+  Countdown:Place(top)
+  top = top + Countdown.height
+ end
+ self.output.scrollBG:SetPoint('TOPLEFT', self.output.frame, 'TOPLEFT', 6, -top)
 end
 
 function Workspace:RefreshTree()
@@ -356,8 +365,11 @@ function Workspace:Layout()
  self.output.frame:SetShown(not self.codeOnly or detached)
  self.divider:SetShown(not self.codeOnly and not detached)
  local available = math.max(140, height - top - bottom)
- local codeHeight = (self.codeOnly or detached) and available or math.max(180, math.min(available - 100, available * self.db.split))
- if addon.Debugger and addon.Debugger.armed and not self.codeOnly and not detached then codeHeight = math.min(available - 80, math.max(codeHeight, 330)) end
+ local outputSpace = Countdown.active and 100 + Countdown.height or 100
+ local codeHeight = (self.codeOnly or detached) and available or math.max(180, math.min(available - outputSpace, available * self.db.split))
+ if addon.Debugger and addon.Debugger.armed and not self.codeOnly and not detached then
+  codeHeight = math.min(available - (Countdown.active and outputSpace or 80), math.max(codeHeight, 330))
+ end
  local code = Console.input.frame
  code:ClearAllPoints()
  code:SetPoint('TOPLEFT', left, -top)
@@ -447,6 +459,7 @@ function Workspace:Show(recover)
  local id = self.db.selected
  if not id or not (self.db.drafts[id] or self.db.snippets[id]) then id = next(self.db.drafts) or next(self.db.snippets) end
  self:Select(id)
+ Countdown:Refresh()
  self:Layout()
 end
 
@@ -608,6 +621,7 @@ function Workspace:Build()
  self.clearOnRunHint:SetHeight(14); self.clearOnRunHint:SetWordWrap(false)
  self.clearOnRunHint:SetTextColor(0.95, 0.75, 0.42); self.clearOnRunHint:Hide()
  self.output.frame:HookScript('OnSizeChanged', function() self:UpdateClearOnRunIndicator() end)
+ Countdown:Build(self.output.frame)
  self.undoOutput = UI:Action(self.output.frame, 'previous', L.undo, L.undoClearOutput, function() Console:UndoClear() end)
  self.undoOutput:SetPoint('BOTTOMLEFT', 12, 8)
  self.undoOutput:SetFrameLevel(self.output.frame:GetFrameLevel() + 12)

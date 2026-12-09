@@ -79,12 +79,29 @@ function W:ShowHelp()
   if row.key then row.key:SetTextColor(0.65, 0.82, 1) end
   rows[#rows + 1] = row
  end
- local function code(source)
+ local function code(source, selectable)
   local box = CreateFrame('Frame', nil, content)
   UI:Background(box, { 0.045, 0.055, 0.075, 1 })
   local label = UI:Text(box, '', 12)
   label:SetWordWrap(true); label:SetNonSpaceWrap(true)
-  rows[#rows + 1] = { text = label, box = box, source = source, section = section }
+  local row = { text = label, box = box, source = source, section = section }
+  rows[#rows + 1] = row
+  if not selectable then return end
+  local edit = CreateFrame('EditBox', nil, box)
+  edit:SetPoint('TOPLEFT', 12, -12); edit:SetPoint('BOTTOMRIGHT', -40, 12)
+  edit:SetFont(label:GetFont()); edit:SetMultiLine(true); edit:SetAutoFocus(false)
+  edit:Hide()
+  edit:SetScript('OnEscapePressed', function() edit:ClearFocus() end)
+  edit:SetScript('OnEditFocusLost', function() edit:Hide(); label:SetAlpha(1) end)
+  edit:SetScript('OnTextChanged', function(_, user)
+   if user then edit:SetText(source); edit:HighlightText() end
+  end)
+  box:SetScript('OnHide', function() edit:ClearFocus() end)
+  row.copy = UI:Button(box, 'copy', L.copyOutputHint, function()
+   label:SetAlpha(0)
+   edit:Show(); edit:SetText(source); edit:SetFocus(); edit:HighlightText()
+  end)
+  row.copy:SetPoint('TOPRIGHT', -5, -5)
  end
  text(L.helpShortcuts, 15)
  for _, entry in ipairs({
@@ -111,6 +128,13 @@ function W:ShowHelp()
  section = 4
  text(L.queryLuaRun .. ' / ' .. L.queryLuaOutput .. ' / ' .. L.options, 15)
  text(L.helpDebug, 12)
+ text(L.countdownTitle, 15)
+ text(L.countdownHelp, 12)
+ code(('local countdown = editor:Countdown({\n' ..
+  '    label = %q,\n    seconds = 15,\n' ..
+  '    onTimeout = function() print(%q) end,\n' ..
+  '    onCancel = function() print(%q) end,\n})'):format(L.countdownRunning, L.queryLuaComplete, L.countdownStop), true)
+ text(L.countdownControlsHelp, 12)
  text(L.debugTitle, 15)
  text(L.debugHelp, 12)
  text(L.debugScheduleMenu, 15)
@@ -169,7 +193,7 @@ function W:ShowHelp()
      row.text:SetPoint('TOPLEFT', inset, -y)
      row.text:SetText(row.heading and row.value or inlineCode(row.value))
     end
-    row.text:SetWidth(math.max(1, width - inset - (row.box and 24 or 0))); row.text:SetHeight(0)
+    row.text:SetWidth(math.max(1, width - inset - (row.box and 24 or 0) - (row.copy and 28 or 0))); row.text:SetHeight(0)
     local height = row.text:GetStringHeight()
     if row.key then
      row.key:ClearAllPoints(); row.key:SetPoint('TOPLEFT', 0, -y)

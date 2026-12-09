@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-09
+
+### Added
+
+- Show a countdown bar with remaining seconds above the output log for scripts using `editor:Countdown()`. Scripts can provide a Stop action to cancel timers and remove event handlers.
+- Explain the countdown API in the in-game help and provide a copyable Lua example.
+
 ## [1.2.5] - 2026-12-07
 
 ### Fixed

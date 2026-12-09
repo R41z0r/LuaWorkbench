@@ -16,13 +16,28 @@ Open it with `/lua`, `/le`, `/luaeditor` or `/luaworkbench`. The **?** button li
 
 Supports Retail, Forever and TBC, with translations for all 11 WoW languages.
 
-**Please keep in mind:** This runs real Lua code in your game. Only run scripts you trust. A running script cannot be interrupted; an infinite loop can freeze the game. Automatic runs are off by default. Enable startup, login or a custom WoW event for each script; only its saved code will run.
+**Please keep in mind:** This runs real Lua code in your game. Only run scripts you trust. An infinite loop can freeze the game. Automatic runs are off by default. Enable startup, login or a custom WoW event for each script; only its saved code will run.
 
 LuaWorkbench's own code is MIT-licensed. Bundled libraries keep their original licenses and notices. The repository is private during initial development; contributions and translations will be welcome when it opens.
 
 ## Installation
 
 Install the shared package for Retail, Forever and TBC into `Interface/AddOns/!!!LuaWorkbench`, then restart the game or reload. Snippets and settings are stored account-wide in `LuaWorkbenchDB`. Draft recovery is enabled by default and can be disabled in Options. Automatic runs are opt-in for each script and use the last saved code.
+
+## Countdown for scripts
+
+`editor:Countdown(options)` displays a shrinking bar and the remaining seconds above the output log. The countdown continues while the workspace is hidden and follows the output when you detach or dock it. One countdown can run at a time.
+
+```lua
+local countdown = editor:Countdown({
+    label = "Waiting for a bag update",
+    seconds = 15,
+    onTimeout = function() print("Time is up") end,
+    onCancel = function() print("Stopped") end,
+})
+```
+
+Provide a label and a positive duration in seconds. Use `countdown:SetLabel(text)` to update the instruction, `countdown:Finish()` to dismiss the countdown after a result, or `countdown:Cancel()` to stop it via the optional `onCancel` callback. The **Stop** button appears when you supply `onCancel`. Put your event and timer cleanup in the callbacks or in your script’s own completion handler.
 
 ## Development
 
