@@ -168,7 +168,7 @@ function W:ShowOptions()
  end)
  setting(L.outputLimit, function() return tostring(addon.Query.Console:OutputLimit()) end, function(button, refresh)
   local entries = {}
-  for _, limit in ipairs({ 50, 100, 250, 500, 1000, 2000, 5000 }) do
+  for _, limit in ipairs({ 50, 100, 250, 500, 1000, 2000, 5000, 10000, 25000, 50000, addon.Query.Console.maxOutputLines }) do
    local selected = limit
    entries[#entries + 1] = { text = tostring(limit), selected = limit == addon.Query.Console:OutputLimit(), action = function()
     options.outputLimit = selected; addon.Query.Console:Refresh(); refresh()
