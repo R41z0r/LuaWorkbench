@@ -2,12 +2,16 @@
 
 ## [Unreleased]
 
-## [1.3.0] - 2026-12-09
+## [1.4.0] - 2026-12-11
 
 ### Added
 
 - Show a countdown bar with remaining seconds above the output log for scripts using `editor:Countdown()`. Scripts can provide a Stop action to cancel timers and remove event handlers.
 - Explain the countdown API in the in-game help and provide a copyable Lua example.
+
+### Changed
+
+- Add output retention options of 10,000, 25,000, 50,000, and 100,000 lines. These options allow 64 bytes per configured line across the entire output buffer, up to 6.4 MB at 100,000 lines. The oldest lines are removed when either limit is reached.
 
 ## [1.2.5] - 2026-12-07
 

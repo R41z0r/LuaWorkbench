@@ -1,7 +1,7 @@
 local _, addon = ...
 local L = addon.L
 addon.Query = addon.Query or {}
-local Console = { lines = {}, characters = 0, source = "" }
+local Console = { lines = {}, lineStart = 1, characters = 0, source = "", maxOutputLines = 100000 }
 addon.Query.Console = Console
 
 local function pack(...)
@@ -54,16 +54,30 @@ function Console:OutputLimit()
  local db = addon.Workspace and addon.Workspace.db
  local value = db and tonumber(db.options.outputLimit) or 500
  if not value or value ~= value then value = 500 end
- return math.max(50, math.min(5000, math.floor(value)))
+ return math.max(50, math.min(self.maxOutputLines, math.floor(value)))
 end
 
 function Console:TrimOutput()
  if self.dumpBatch then return end
- local limit = math.max(self:OutputLimit(), self.dumpLineLimit or 0)
- while #self.lines > limit or self.characters > math.max(64000, self.dumpCharacterLimit or 0) do
-  self.characters = self.characters - #self.lines[1] - 1
-  table.remove(self.lines, 1)
+ local outputLimit = self:OutputLimit()
+ local lineLimit = math.max(outputLimit, self.dumpLineLimit or 0)
+ local byteLimit = outputLimit > 5000 and outputLimit * 64 or 64000
+ byteLimit = math.max(byteLimit, self.dumpCharacterLimit or 0)
+ local lines, first = self.lines, self.lineStart
+ local last = #lines
+ while last - first + 1 > lineLimit or self.characters > byteLimit do
+  self.characters = self.characters - #lines[first] - 1
+  lines[first] = false
+  first = first + 1
  end
+ -- Release old strings immediately and compact once the discarded prefix
+ -- is at least as large as the retained output.
+ if first > 1 and first - 1 >= last - first + 1 then
+  local retained = {}
+  for index = first, last do retained[#retained + 1] = lines[index] end
+  self.lines, first = retained, 1
+ end
+ self.lineStart = first
 end
 
 function Console:AutoScrollEnabled()
@@ -86,7 +100,7 @@ function Console:Refresh()
   local scroll = self.output.scrollFrame
   local offset = scroll:GetVerticalScroll()
   local follow = self:AutoScrollEnabled()
-  self.output:SetText(table.concat(self.lines, "\n"))
+  self.output:SetText(table.concat(self.lines, "\n", self.lineStart))
   scroll:UpdateScrollChildRect()
   scroll:SetVerticalScroll(follow and scroll:GetVerticalScrollRange() or math.min(offset, scroll:GetVerticalScrollRange()))
  end
@@ -115,19 +129,21 @@ function Console:Write(...)
 end
 
 function Console:Clear(undoable)
- self.undoLines = undoable and #self.lines > 0 and self.lines or nil
- self.undoDumpLineLimit, self.undoDumpCharacterLimit = self.dumpLineLimit, self.dumpCharacterLimit
- self.lines, self.characters = {}, 0
+ local snapshot = undoable and self.lineStart <= #self.lines and {
+  lines = self.lines, lineStart = self.lineStart, characters = self.characters,
+  dumpLineLimit = self.dumpLineLimit, dumpCharacterLimit = self.dumpCharacterLimit,
+ } or nil
+ self.undoOutput = snapshot
+ self.lines, self.lineStart, self.characters = {}, 1, 0
  self.dumpLineLimit, self.dumpCharacterLimit = nil, nil
  local workspace = addon.Workspace
- if workspace and workspace.undoOutput then workspace.undoOutput:SetShown(self.undoLines ~= nil) end
+ if workspace and workspace.undoOutput then workspace.undoOutput:SetShown(snapshot ~= nil) end
  self:Refresh()
- if undoable and self.undoLines then
+ if snapshot then
   self:SetStatus(L.outputCleared)
-  local snapshot = self.undoLines
   C_Timer.After(10, function()
-   if self.undoLines == snapshot then
-    self.undoLines = nil
+   if self.undoOutput == snapshot then
+    self.undoOutput = nil
     if workspace and workspace.undoOutput then workspace.undoOutput:Hide() end
    end
   end)
@@ -135,14 +151,15 @@ function Console:Clear(undoable)
 end
 
 function Console:UndoClear()
- if not self.undoLines then return end
- self.dumpLineLimit = math.max(self.dumpLineLimit or 0, self.undoDumpLineLimit or 0)
- self.dumpCharacterLimit = math.max(self.dumpCharacterLimit or 0, self.undoDumpCharacterLimit or 0)
- local restored = self.undoLines
- self.undoLines = nil
- for _, line in ipairs(self.lines) do restored[#restored + 1] = line end
- self.lines, self.characters = restored, 0
- for _, line in ipairs(restored) do self.characters = self.characters + #line + 1 end
+ local snapshot = self.undoOutput
+ if not snapshot then return end
+ self.undoOutput = nil
+ self.dumpLineLimit = math.max(self.dumpLineLimit or 0, snapshot.dumpLineLimit or 0)
+ self.dumpCharacterLimit = math.max(self.dumpCharacterLimit or 0, snapshot.dumpCharacterLimit or 0)
+ local restored = snapshot.lines
+ for index = self.lineStart, #self.lines do restored[#restored + 1] = self.lines[index] end
+ self.lines, self.lineStart = restored, snapshot.lineStart
+ self.characters = snapshot.characters + self.characters
  if addon.Workspace.undoOutput then addon.Workspace.undoOutput:Hide() end
  self:Refresh()
  self:SetStatus(nil)
