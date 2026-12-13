@@ -705,6 +705,7 @@ SLASH_LUAWORKBENCH4 = '/le'
 SlashCmdList.LUAWORKBENCH = function(message)
  local command = (message or ''):lower():match('^%s*(%S+)%s*$')
  if command == 'minimap' then Workspace:ToggleMinimap()
+ elseif command == 'taint' or command == 'blocks' then addon.Diagnostics:ShowErrors(nil, nil, true)
  elseif command == 'errors' then addon.Diagnostics:ShowErrors(nil, true)
  else Workspace:Show() end
 end

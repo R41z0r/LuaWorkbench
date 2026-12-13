@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-13
+
+### Added
+
+- View addon errors through optional !BugGrabber integration as an alternative to BugSack.
+- Search errors, filter by addon and see addon icons and color-coded error details.
+- Keep the last 10 sessions with addon errors, including timestamps and separate occurrence counts for each session.
+- Choose whether to play an error sound or open the error viewer automatically. The minimap icon highlights unread errors.
+- Set WoW's taint logging level from the toolbar.
+- Enable the Block Monitor to track blocked and forbidden addon actions independently of taint logging.
+
+### Changed
+
+- Move the error viewer into a separate, resizable window that stays open independently of the editor.
+
 ## [1.4.1] - 2026-12-13
 
 ### Fixed

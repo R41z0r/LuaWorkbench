@@ -1,6 +1,6 @@
 local _, addon = ...
 local W, UI, L, Console = addon.Workspace, addon.UI, addon.L, addon.Query.Console
-local D = { errors = {}, addonErrors = {}, previewLines = {}, previewCount = 0 }
+local D = { blockEvents = {}, errors = {}, addonErrors = {}, previewLines = {}, previewCount = 0 }
 addon.Diagnostics = D
 
 local bugGrabbedEvent = 'BugGrabber.BugGrabbed'
@@ -258,14 +258,115 @@ function D:UpdateAddonErrorSource()
  end
 end
 
+-- Only WoW writes the file. The live view contains the two public action events.
+local function taintLevel()
+ local get = _G.C_CVar and _G.C_CVar.GetCVar or _G.GetCVar
+ if not get then return end
+ local ok, value = pcall(get, 'taintLog')
+ if ok and not (_G.issecretvalue and _G.issecretvalue(value)) then return tonumber(value) end
+end
+
+local function levelName(level)
+ if not level then return L.developerToolUnavailable end
+ local label = L['taintLevel' .. level]
+ return label and (level .. '  ·  ' .. label) or tostring(level)
+end
+
+function D:SyncBlockMonitor()
+ local enabled = W.db.options.blockMonitor == true
+ if self.blockEnabled ~= enabled then
+  self.blockEnabled = enabled
+  for _, event in ipairs({ 'ADDON_ACTION_BLOCKED', 'ADDON_ACTION_FORBIDDEN' }) do
+   if enabled then self.addonEvents:RegisterEvent(event) else self.addonEvents:UnregisterEvent(event) end
+  end
+ end
+ if self.taintButton then self.taintButton.monitor:SetShown(enabled) end
+ if self.panel then self.panel.blockToggle:SetChecked(enabled) end
+end
+
+function D:ToggleBlockMonitor()
+ W.db.options.blockMonitor = not self.blockEnabled
+ self:SyncBlockMonitor()
+end
+
+function D:RefreshTaint()
+ local level = taintLevel()
+ local enabled = level and level > 0 or false
+ if self.taintButton then
+  local button = self.taintButton
+  button.label:SetText('Taint ' .. (level or '?'))
+  button.label:SetTextColor(unpack(enabled and { 1, 0.72, 0.27 } or { 0.76, 0.81, 0.9 }))
+  button.active:SetShown(enabled)
+ end
+ if not self.panel then return end
+ local button = self.panel.taintLevel
+ if button.label:GetText() ~= 'taintLog  ' .. levelName(level) then
+  button.label:SetText('taintLog  ' .. levelName(level))
+  UI:Tooltip(button, levelName(level) .. '\n' .. L.taintHelp)
+ end
+end
+
+function D:OpenTaintMenu(button)
+ self:RefreshTaint()
+ local current = taintLevel()
+ local entries = {}
+ local _, _, _, interface = _G.GetBuildInfo()
+ local maximum = interface and interface < 120000 and 2 or (interface == 120000 and 4 or 5)
+ for level = 0, maximum do
+  local target = level
+  entries[#entries + 1] = { text = levelName(target), selected = current == target, action = function()
+   local set = _G.C_CVar and _G.C_CVar.SetCVar or _G.SetCVar
+   if set and taintLevel() then pcall(set, 'taintLog', tostring(target)) end
+   self:RefreshTaint()
+   if taintLevel() ~= target and _G.UIErrorsFrame then
+    _G.UIErrorsFrame:AddMessage(L.taintFailed .. '  /console taintLog ' .. target, 1, 0.4, 0.3)
+   end
+  end }
+ end
+ if button == self.taintButton then
+  entries[#entries + 1] = { text = L.blockToggle, selected = self.blockEnabled, action = function() self:ToggleBlockMonitor() end }
+  entries[#entries + 1] = { text = L.blockOpen, action = function() self:ShowErrors(nil, nil, true) end }
+ end
+ W:OpenMenu(button, entries, button)
+ local menu = button.contextMenu
+ menu:ClearAllPoints()
+ menu:SetPoint('TOP', button, 'BOTTOM', 0, -3)
+end
+
+function D:RecordBlock(event, source, action)
+ if not self.blockEnabled then return end
+ local name, func = Console:Format(source), Console:Format(action)
+ local list, stamp = self.blockEvents, _G.date('%H:%M:%S')
+ local last = list[1]
+ if last and last.event == event and last.name == name and last.message == func then
+  last.count, last.time = last.count + 1, stamp
+ else
+  table.insert(list, 1, { name = name, message = func, event = event, time = stamp, count = 1 })
+  if #list > 100 then table.remove(list) end
+ end
+ if self.blockTab and self.panel:IsVisible() and not self.blockPending then
+  self.blockPending = true
+  C_Timer.After(0, function()
+   self.blockPending = nil
+   if self.blockTab and self.panel:IsVisible() then self:RefreshErrors() end
+  end)
+ end
+end
+
 function D:InitializeAddonErrors()
  local events = CreateFrame('Frame')
  self.addonEvents = events
+ self:SyncBlockMonitor()
  events:RegisterEvent('ADDON_LOADED')
  events:RegisterEvent('PLAYER_LOGIN')
  events:RegisterEvent('PLAYER_LOGOUT')
- events:SetScript('OnEvent', function(_, event, name)
-  if event == 'PLAYER_LOGOUT' then
+ events:RegisterEvent('CVAR_UPDATE')
+ events:SetScript('OnEvent', function(_, event, name, value)
+  if event == 'CVAR_UPDATE' then
+   if name and name:lower() == 'taintlog' then self:RefreshTaint() end
+  elseif event == 'ADDON_ACTION_BLOCKED' or event == 'ADDON_ACTION_FORBIDDEN' then
+   self:RecordBlock(event, name, value)
+  elseif event == 'PLAYER_LOGOUT' then
    self:SaveErrorSession()
   elseif event == 'PLAYER_REGEN_ENABLED' then
    local pending = self.deferredAddonError
@@ -273,6 +374,7 @@ function D:InitializeAddonErrors()
    if self.grabber and pending and self.grabber:GetErrorByID(pending) then self:OpenAddonError(pending) end
   elseif event == 'PLAYER_LOGIN' then
    events:UnregisterEvent(event)
+   self:RefreshTaint()
    self:UpdateAddonErrorSource()
    -- Errors may have been collected before our callback was registered.
    -- Wait for BugSack's load state to settle before alerting the player.
@@ -283,6 +385,7 @@ function D:InitializeAddonErrors()
    self:UpdateAddonErrorSource()
   end
  end)
+ self:RefreshTaint()
  self:UpdateAddonErrorSource()
 end
 
@@ -429,6 +532,21 @@ end
 
 function D:BuildDeveloperButtons(parent, anchor)
  self.developerButtons, self.developerHooks = {}, {}
+ local taint = UI:Button(parent, '', 'taintLog  (/le taint)\n' .. L.taintHelp .. '\n\n' .. L.blockMonitor .. '  (/le blocks)\n' .. L.blockHelp, function() self:OpenTaintMenu(self.taintButton) end)
+ self.taintButton = taint
+ taint:SetPoint('RIGHT', anchor, 'LEFT', -3, 0)
+ taint:SetWidth(58)
+ taint.label = UI:Text(taint, '', 11)
+ taint.label:SetPoint('CENTER')
+ taint.active = UI:Background(taint, { 0.26, 0.19, 0.09, 1 })
+ taint.monitor = UI:Background(taint, UI.colors.accent)
+ taint.monitor:ClearAllPoints()
+ taint.monitor:SetPoint('BOTTOMLEFT', 2, 0); taint.monitor:SetPoint('BOTTOMRIGHT', -2, 0); taint.monitor:SetHeight(2)
+ taint.monitor:SetShown(self.blockEnabled == true)
+ taint:HookScript('OnHide', function() if taint.contextMenu then taint.contextMenu:Hide() end end)
+ taint:HookScript('OnShow', function() self:RefreshTaint() end)
+ self:RefreshTaint()
+ anchor = taint
  for _, kind in ipairs({ 'inspector', 'tableInspect', 'eventTrace', 'frameStack' }) do
   local button = UI:Button(parent, kind, L[kind .. 'Tool'], function() self:ToggleDeveloperTool(kind) end)
   button:SetPoint('RIGHT', anchor, 'LEFT', -3, 0)
@@ -526,16 +644,27 @@ end
 function D:LayoutErrorTabs()
  local panel = self.panel
  local available = self.grabber ~= nil
+ local width = (panel:GetWidth() - 32) / (available and 3 or 2)
+ local pos = 0
  for index, tab in ipairs(self.tabs) do
-  tab:SetShown(available)
-  tab.active:SetShown(index == (self.addonTab and 2 or 1))
+  local visible = index ~= 2 or available
+  tab:SetShown(visible)
+  tab.active:SetShown(index == (self.blockTab and 3 or self.addonTab and 2 or 1))
+  if visible then
+   tab:SetWidth(width - 4)
+   tab:SetPoint('TOPLEFT', 16 + pos * width, -34)
+   pos = pos + 1
+  end
  end
+ panel.taintLevel:SetShown(self.blockTab == true)
+ panel.blockToggle:SetShown(self.blockTab == true)
+ panel.clearBlocks:SetShown(self.blockTab == true)
  panel.clearAddonErrors:SetShown(self.addonTab == true)
- panel.clearErrors:SetShown(not self.addonTab)
+ panel.clearErrors:SetShown(not self.addonTab and not self.blockTab)
  panel.sessionFilter:SetShown(self.addonTab == true)
  panel.addonFilter:SetShown(self.addonTab == true)
  panel.errorSearch:SetShown(self.addonTab == true)
- local listTop = self.addonTab and -98 or (available and -66 or -38)
+ local listTop = (self.addonTab or self.blockTab) and -98 or -66
  panel.errorList:ClearAllPoints()
  panel.errorList:SetPoint('TOPLEFT', 16, listTop)
  panel.errorList:SetPoint('TOPRIGHT', -28, listTop)
@@ -545,7 +674,9 @@ function D:LayoutErrorTabs()
 end
 
 function D:SelectErrorTab(addonTab, entry)
- self.addonTab = addonTab and self.grabber ~= nil
+ self.blockTab = addonTab == 'blocks'
+ self.addonTab = not self.blockTab and addonTab and self.grabber ~= nil
+ if self.blockTab then self:RefreshTaint() end
  self.selected = entry
  self.panel.errorList:SetVerticalScroll(0)
  self:LayoutErrorTabs()
@@ -585,6 +716,8 @@ function D:DrawErrorRows()
    local stamp = type(entry.time) == 'number' and _G.date(self.errorScope == 'all' and '%Y-%m-%d %H:%M:%S' or '%H:%M:%S', entry.time) or ''
    prefix = tint(archived and '929fae' or 'b9d6f5', stamp) .. '  ' .. prefix
    label = ('×%s  %s'):format(sessionCount(entry), headline)
+  elseif entry.event == 'ADDON_ACTION_BLOCKED' or entry.event == 'ADDON_ACTION_FORBIDDEN' then
+   label = entry.time .. '  ' .. entry.name .. '  ×' .. entry.count .. '  ' .. entry.message
   else
    label = entry.time .. '  ' .. entry.name .. '  [' .. (entry.event or L.manualRun) .. ']  ×' .. entry.count
   end
@@ -603,7 +736,7 @@ end
 function D:RefreshErrors()
  if not self.panel then return end
  local addonTab = self.addonTab
- local errors, owners = self.errors, nil
+ local errors, owners = self.blockTab and self.blockEvents or self.errors, nil
  if addonTab then
   local scope = self.errorScope
   local sessionLabel = sessionName(scope)
@@ -661,7 +794,7 @@ function D:RefreshErrors()
   header = entry.name .. '\n' .. entry.time .. '  [' .. (entry.event or L.manualRun) .. ']  ×' .. entry.count
   message, stack = entry.message, entry.stack
  end
- local empty = not entry and (addonTab and L.noAddonErrors or L.noSessionErrors)
+ local empty = not entry and (self.blockTab and L.blockHelp or addonTab and L.noAddonErrors or L.noSessionErrors)
  local last = self.lastReport
  if not last or last.header ~= header or last.message ~= message or last.stack ~= stack
   or last.variables ~= variables or last.empty ~= empty then
@@ -684,8 +817,8 @@ function D:RefreshErrors()
  self.detail.scrollFrame:SetVerticalScroll(previous == entry and offset or 0)
 end
 
-function D:ShowErrors(errorID, latest)
- if not latest and not errorID and self.panel and self.panel:IsVisible() then self.panel:Hide(); return end
+function D:ShowErrors(errorID, latest, blocks)
+ if not blocks and not latest and not errorID and self.panel and self.panel:IsVisible() then self.panel:Hide(); return end
  W:Initialize()
  if not self.panel then self:BuildErrors() end
  if not self.panel:IsVisible() or latest or errorID then
@@ -695,7 +828,10 @@ function D:ShowErrors(errorID, latest)
  self:RefreshAddonErrors()
  self.panel:Show()
  self.panel:Raise()
- if latest or errorID or (#self.errors == 0 and (#self.addonErrors > 0 or #history() > 0)) then
+ self:RefreshTaint()
+ if blocks then
+  self:SelectErrorTab('blocks')
+ elseif latest or errorID or (#self.errors == 0 and (#self.addonErrors > 0 or #history() > 0)) then
   local id = errorID or self.latestAddonError
   local entry = self.grabber and id and self.grabber:GetErrorByID(id)
   local useAddon = self.grabber and (entry or #self.addonErrors > 0 or #self.errors == 0)
@@ -746,16 +882,12 @@ function D:BuildErrors()
  title:SetPoint('TOPLEFT', 12, -10); title:SetWordWrap(false)
  local close = UI:Button(panel, 'close', _G.CLOSE, function() panel:Hide() end); close:SetPoint('TOPRIGHT', -3, -2)
  self.tabs = {}
- for index, label in ipairs({ L.scriptErrors, L.addonErrors }) do
-  local addonTab = index == 2
-  local tab = UI:Button(panel, '', label, function() self:SelectErrorTab(addonTab) end, nil, true)
+ for index, label in ipairs({ L.scriptErrors, L.addonErrors, L.blockMonitor }) do
+  local kind = index == 3 and 'blocks' or index == 2
+  local tab = UI:Button(panel, '', label, function() self:SelectErrorTab(kind) end, nil, true)
   tab:SetHeight(24)
-  if addonTab then
-   tab:SetPoint('TOPLEFT', panel, 'TOP', 2, -34); tab:SetPoint('TOPRIGHT', -16, -34)
-  else
-   tab:SetPoint('TOPLEFT', 16, -34); tab:SetPoint('TOPRIGHT', panel, 'TOP', -2, -34)
-  end
-  UI:Text(tab, label, 11):SetPoint('CENTER')
+  tab.label = UI:Text(tab, label, 11)
+  tab.label:SetPoint('CENTER'); tab.label:SetWordWrap(false)
   tab.active = UI:Background(tab, UI.colors.accent); tab.active:ClearAllPoints()
   tab.active:SetPoint('BOTTOMLEFT', 1, 0); tab.active:SetPoint('BOTTOMRIGHT', -1, 0); tab.active:SetHeight(2)
   self.tabs[index] = tab
@@ -767,6 +899,13 @@ function D:BuildErrors()
  panel.clearAddonErrors = UI:Action(panel, 'clear', L.clearOutputAction, L.clearAddonErrorsHint, function() self:ClearAddonErrors() end)
  panel.clearAddonErrors:SetPoint('RIGHT', close, 'LEFT', -4, 0)
  panel.clearAddonErrors:SetFrameLevel(panel.dragHandle:GetFrameLevel() + 1)
+ panel.clearBlocks = UI:Action(panel, 'clear', L.clearOutputAction, L.taintClear, function()
+  self.blockEvents, self.selected = {}, nil
+  panel.errorList:SetVerticalScroll(0)
+  self:RefreshErrors()
+ end)
+ panel.clearBlocks:SetPoint('RIGHT', close, 'LEFT', -4, 0)
+ panel.clearBlocks:SetFrameLevel(panel.dragHandle:GetFrameLevel() + 1)
  local function dropdown(text, open)
   local button
   button = UI:Button(panel, '', text, function() open(self, button) end, nil, true)
@@ -777,6 +916,13 @@ function D:BuildErrors()
   button:HookScript('OnHide', function() if button.contextMenu then button.contextMenu:Hide() end end)
   return button
  end
+ panel.taintLevel = dropdown('taintLog', self.OpenTaintMenu)
+ panel.taintLevel:SetPoint('TOPLEFT', 16, -64)
+ panel.blockToggle = UI:Check(panel, L.blockToggle, function() self:ToggleBlockMonitor() end)
+ panel.blockToggle:SetPoint('LEFT', panel.taintLevel, 'RIGHT', 10, 0)
+ panel.blockToggle:SetPoint('RIGHT', panel, 'RIGHT', -16, 0)
+ panel.blockToggle:SetChecked(self.blockEnabled == true)
+ UI:Tooltip(panel.blockToggle, L.blockHelp)
  local session = dropdown(L.addonErrorSessionCurrent, self.OpenSessionFilter)
  local filter = dropdown(L.addonErrorAll, self.OpenAddonFilter)
  panel.sessionFilter, panel.addonFilter = session, filter
@@ -797,9 +943,11 @@ function D:BuildErrors()
  search:SetScript('OnEscapePressed', function(box) box:ClearFocus() end)
  local scroll = UI:Scroll(panel); panel.errorList = scroll
  local function sizeList(_, width, height)
+  panel.taintLevel:SetWidth(math.min(220, width * 0.44))
   session:SetWidth(math.min(155, width * 0.3))
   filter:SetWidth(math.min(125, width * 0.24))
   scroll:SetHeight(26 * math.max(2, math.min(7, math.floor(height / 120))))
+  if self.detail then self:LayoutErrorTabs() end
  end
  panel:SetScript('OnSizeChanged', sizeList)
  sizeList(panel, panel:GetWidth(), panel:GetHeight())
