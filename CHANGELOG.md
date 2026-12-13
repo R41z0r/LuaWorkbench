@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-12-13
+
+### Fixed
+
+- Fix a brief freeze when first opening LuaWorkbench after login or a UI reload.
+- Reduce CPU usage while the editor is open.
+
 ## [1.4.0] - 2026-12-11
 
 ### Added

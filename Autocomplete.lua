@@ -16,15 +16,28 @@ function A:Names()
   local namespace = name:match('^([%w_]+)%.')
   if namespace then seen[namespace] = true end
  end
- for name,entry in pairs(api.catalog or {}) do
-  if entry.kind == 'apiEnums' and name:match('^Enum%.[%a_][%w_]*$') then
+ local function addEnum(name, info)
+  if name:match('^Enum%.[%a_][%w_]*$') then
    seen.Enum, seen[name], kinds.Enum, kinds[name] = true, true, 'identifier', 'identifier'
-   for _,field in ipairs(entry.info.Fields or {}) do
+   for _,field in ipairs(info.Fields or {}) do
     if type(field.Name) == 'string' and field.Name:match('^[%a_][%w_]*$') then
      local member=name..'.'..field.Name
      seen[member], kinds[member]=true,'identifier'
     end
    end
+  end
+ end
+ if api.ready and not api.docs and not api.catalog and self.names then
+  self.revision = api.revision
+  return self.names
+ end
+ if api.catalog then
+  for name, entry in pairs(api.catalog) do
+   if entry.kind == 'apiEnums' then addEnum(name, entry.info) end
+  end
+ elseif api.docs then
+  for _, info in ipairs(api.docs.tables or {}) do
+   if info.Type == 'Enumeration' then addEnum('Enum.' .. info.Name, info) end
   end
  end
  for name in pairs(seen) do names[#names + 1] = name end
@@ -209,7 +222,7 @@ function A:Signature(context)
   local root = call.name:match('^[%w_]+')
   local alias = root and self:Alias(context,root)
   local canonical = alias and (alias..call.name:sub(#root+1)) or call.name
-  local info = addon.APIHelp.index[canonical]
+  local info = addon.APIHelp:FunctionInfo(canonical)
   if info and (alias or not context.visible[root]) then
    local args = {}
    for n, arg in ipairs(info.Arguments or {}) do

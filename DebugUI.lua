@@ -95,7 +95,8 @@ function U:Menu(owner)
    local points = D:GetBreakpoints(W.current)
    local lines = {}; for line in pairs(points) do lines[#lines + 1] = line end
    for _, line in ipairs(lines) do D:ToggleBreakpoint(W.current, line, C.source) end
-   C:UpdateLineNumbers()
+   -- ToggleBreakpoint already refreshes the toolbar and gutter.
+   if not self.toolbar then C:UpdateLineNumbers() end
   end },
  }
  if D.armed or D.startupOwnedId then entries[#entries + 1] = { text = L.debugStop, action = function() D:Stop() end } end
@@ -105,7 +106,7 @@ end
 function U:ToggleLine(line)
  if not W.current then return end
  addon.Debugger:ToggleBreakpoint(W.current, line, C.source)
- C:UpdateLineNumbers()
+ if not self.toolbar then C:UpdateLineNumbers() end
 end
 
 function U:Build(play)
@@ -504,6 +505,7 @@ function U:UpdateGutter(state, visible)
  local points = W.current and not differentDraft and D:GetBreakpoints(W.current, C.source) or {}
  local record = self:CurrentSource()
  local paused = D.paused and record and record.id == W.current and record.source == C.source and D.line
+ local gutterWidth = state.gutter:GetWidth()
  for index, entry in ipairs(visible) do
   local button = self.gutterButtons[index]
   if not button then
@@ -515,12 +517,18 @@ function U:UpdateGutter(state, visible)
    UI:Tooltip(button, L.debugBreakpoint)
   end
   button.line = entry.line
-  button:ClearAllPoints(); button:SetPoint('TOPLEFT', state.gutter, 'TOPLEFT', 0, entry.y)
-  button:SetSize(state.gutter:GetWidth(), entry.height); button:Show()
-  -- Line numbers are top-aligned; spacing and wrapped-line height do not
-  -- belong to the glyph centre used for the marker.
-  button.dot:ClearAllPoints()
-  button.dot:SetPoint('RIGHT', button, 'TOPRIGHT', -2 - state.numberWidth - 5, -entry.textHeight / 2)
+  if button.rowY ~= entry.y or button.rowHeight ~= entry.height or button.rowWidth ~= gutterWidth then
+   button.rowY, button.rowHeight, button.rowWidth = entry.y, entry.height, gutterWidth
+   button:ClearAllPoints(); button:SetPoint('TOPLEFT', state.gutter, 'TOPLEFT', 0, entry.y)
+   button:SetSize(gutterWidth, entry.height)
+  end
+  button:Show()
+  -- Anchor markers to the glyph, independent of wrapping and line spacing.
+  if button.numberWidth ~= state.numberWidth or button.textHeight ~= entry.textHeight then
+   button.numberWidth, button.textHeight = state.numberWidth, entry.textHeight
+   button.dot:ClearAllPoints()
+   button.dot:SetPoint('RIGHT', button, 'TOPRIGHT', -2 - state.numberWidth - 5, -entry.textHeight / 2)
+  end
   button.dot:SetShown(points[entry.line] == true); button.arrow:SetShown(paused == entry.line)
  end
  for index = #visible + 1, #self.gutterButtons do self.gutterButtons[index]:Hide() end

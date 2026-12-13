@@ -21,6 +21,10 @@ function A:Load(force)
  if (not force and not self:Enabled()) or self.ready or self.loading then return end
  -- Avoid first-load work during combat. A later editor opening retries failed loads.
  if _G.InCombatLockdown and _G.InCombatLockdown() then self.pending = true; self.pendingForce = force; return end
+ if addon.APICache and addon.APICache:Restore(self) then
+  self.pending = nil
+  return
+ end
  self.loading = true
  local docs = _G.APIDocumentation
  if not docs or not docs.functions or #docs.functions == 0 then
@@ -29,39 +33,61 @@ function A:Load(force)
   docs = _G.APIDocumentation
  end
  if docs and type(docs.functions) == 'table' and #docs.functions > 0 then
+  self.docs = docs
   for _, info in ipairs(docs.functions) do
    local namespace = info.System and info.System.Namespace
-   local name = namespace and namespace ~= '' and (namespace .. '.' .. info.Name) or info.Name
-   -- Widget methods without a global namespace cannot be resolved from an arbitrary object.
-   local value = _G
-   for part in name:gmatch('[%w_]+') do
-    if type(value) ~= 'table' then value = nil; break end
-    value = rawget(value, part)
+   local owner, name = _G, info.Name
+   if namespace and namespace ~= '' then
+    owner = rawget(_G, namespace)
+    name = namespace .. '.' .. name
    end
-   if not (_G.issecretvalue and _G.issecretvalue(value)) and type(value) == 'function' then self.index[name] = info end
+   if not (_G.issecretvalue and _G.issecretvalue(owner)) and type(owner) == 'table' then
+    local value = rawget(owner, info.Name)
+    if not (_G.issecretvalue and _G.issecretvalue(value)) and type(value) == 'function' then self.index[name] = info end
+   end
   end
-  self:Catalog(docs)
   self.ready = true
  else
   addon.Query.Console:SetStatus(L.apiUnavailable, true)
  end
  self.loading, self.pending = nil, nil
  self:Refresh()
+ if self.ready and addon.APICache then addon.APICache:Save(self) end
+end
+
+function A:DiscardCache()
+ addon.Workspace.db.apiCache = nil
+ addon.APICache.pages, addon.APICache.decoded = nil, nil
+ self.index, self.text, self.ready = {}, {}, nil
+ self:Load(true)
+end
+
+function A:FunctionInfo(name)
+ local info = self.index[name]
+ if type(info) ~= 'number' then return info end
+ local ok, row = pcall(addon.APICache.Function, addon.APICache, info)
+ if ok then
+  self.index[name] = row
+  return row
+ end
+ self:DiscardCache()
+ return self.index[name]
 end
 
 -- Keep documentation separate from globals eligible for editor highlighting.
-function A:Catalog(docs)
- self.catalog, self.aliases, self.byInfo = {}, {}, {}
+function A:Catalog(docs, checkpoint)
+ local catalog, aliases, byInfo = {}, {}, {}
  local function alias(key, name)
   if not key or key == '' then return end
-  if self.aliases[key] == nil then self.aliases[key] = name
-  elseif self.aliases[key] ~= name then self.aliases[key] = false end
+  if aliases[key] == nil then aliases[key] = name
+  elseif aliases[key] ~= name then aliases[key] = false end
  end
  local function add(info, kind, name)
-  if self.byInfo[info] then return end
-  if self.catalog[name] then name = (info.System and info.System.Name or kind) .. '.' .. name end
-  self.catalog[name] = { info = info, kind = kind, name = name }
-  self.byInfo[info] = name
+  if checkpoint then checkpoint() end
+  if byInfo[info] then return end
+  if catalog[name] then name = (info.System and info.System.Name or kind) .. '.' .. name end
+  catalog[name] = { info = info, kind = kind, name = name }
+  byInfo[info] = name
   alias(name, name); alias(info.Name, name)
   return name
  end
@@ -88,21 +114,33 @@ function A:Catalog(docs)
  -- documented API index used for highlighting and parameter hints.
  local function runtime(name, value)
   if _G.issecretvalue and _G.issecretvalue(value) then return end
-  if type(value) ~= 'function' or self.catalog[name] then return end
+  if type(value) ~= 'function' or catalog[name] then return end
   local info = { Name = name, Documentation = { L.apiUndocumented } }
   add(info, 'apiFunctions', name)
-  self.catalog[name].runtime = true
+  catalog[name].runtime = true
  end
- for name, value in next, _G do
-  if type(name) == 'string' and name:match('^[%a_][%w_]*$') then
-   runtime(name, value)
-   if name:match('^C_') and not (_G.issecretvalue and _G.issecretvalue(value)) and type(value) == 'table' then
-    for member, fn in next, value do
-     if type(member) == 'string' and member:match('^[%a_][%w_]*$') then runtime(name .. '.' .. member, fn) end
+ -- A key can disappear while suspended. Restart that table if necessary;
+ -- runtime() skips names already registered by an earlier pass.
+ local function scan(owner, prefix)
+  local key, value = next(owner)
+  local visited = 0
+  while key ~= nil do
+   if type(key) == 'string' and not (_G.issecretvalue and _G.issecretvalue(value)) then
+    if type(value) == 'function' and key:match('^[%a_][%w_]*$') then
+     runtime(prefix and prefix .. key or key, value)
+    elseif not prefix and type(value) == 'table' and key:match('^C_[%w_]*$') then
+     scan(value, key .. '.')
     end
    end
+   visited = visited + 1
+   if checkpoint and visited % 64 == 0 then checkpoint(64) end
+   local current = rawget(owner, key)
+   if not (_G.issecretvalue and _G.issecretvalue(current)) and current == nil then key = nil end
+   key, value = next(owner, key)
   end
  end
+ scan(_G)
+ self.catalog, self.aliases, self.byInfo = catalog, aliases, byInfo
  self.text = {}
 end
 
@@ -112,7 +150,7 @@ function A:Reference(name, context)
  if match then return match end
  -- Resolve duplicate type names within their documented system only.
  local owner = context and (context.System or context)
- if owner then
+ if owner and self.byInfo then
   for _, info in ipairs(owner.Tables or {}) do
    if info.Name == name then return self.byInfo[info] end
   end
@@ -207,7 +245,7 @@ end
 function A:FullDescription(name, rich, links)
  if not rich and self.text[name] then return self.text[name] end
  local entry = self.catalog and self.catalog[name]
- local info = entry and entry.info or self.index[name]
+ local info = entry and entry.info or self:FunctionInfo(name)
  if not info then return end
  local function color(text, kind)
   text = text:gsub('|', '||')
@@ -291,7 +329,7 @@ end
 -- Do not traverse documentation parent links or injected mixin methods.
 function A:SearchText(name)
  local entry = self.catalog and self.catalog[name]
- local info = entry and entry.info or self.index[name]
+ local info = entry and entry.info or self:FunctionInfo(name)
  if not info then return '' end
  local words = { name, entry and L[entry.kind] or L.apiFunction }
  local function collect(value)
@@ -351,7 +389,17 @@ end
 
 A.events = CreateFrame('Frame')
 A.events:RegisterEvent('PLAYER_REGEN_ENABLED')
-A.events:SetScript('OnEvent', function()
+A.events:RegisterEvent('PLAYER_LOGIN')
+A.events:SetScript('OnEvent', function(_, event)
+ if event == 'PLAYER_LOGIN' then
+  -- LoadAddOn is synchronous. Keep this out of both Show and the first keystroke.
+  local db = addon.Workspace.db
+  if db and (A:Enabled() or db.options.autocomplete ~= false) then
+   A:Load(true)
+   if A.ready and addon.Autocomplete and db.options.autocomplete ~= false then addon.Autocomplete:Names() end
+  end
+  return
+ end
  if A.pending and addon.Workspace.window and addon.Workspace.window:IsShown() then
   A:Load(A.pendingForce); A.pendingForce = nil
   if addon.KnowledgeBase and addon.KnowledgeBase.panel and addon.KnowledgeBase.panel:IsShown() then addon.KnowledgeBase:Search() end

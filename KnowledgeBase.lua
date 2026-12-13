@@ -3,17 +3,94 @@ local K = {}
 addon.KnowledgeBase = K
 local UI, L, A = addon.UI, addon.L, addon.APIHelp
 
+-- Merge sorted runs incrementally so sorting the complete catalog
+-- never blocks a frame. Only the completed array is exposed to Find.
+local function sortedEntries(catalog, checkpoint)
+ local names = {}
+ for name in pairs(catalog) do
+  names[#names + 1] = name
+  if #names % 64 == 0 then checkpoint(64) end
+ end
+ local width, buffer = 1, {}
+ while width < #names do
+  for first = 1, #names, 2 * width do
+   local middle = first + width
+   local last = math.min(first + 2 * width - 1, #names)
+   local left, right = first, middle
+   for i = first, last do
+    if right > last or (left < middle and names[left] < names[right]) then
+     buffer[i] = names[left]
+     left = left + 1
+    else
+     buffer[i] = names[right]
+     right = right + 1
+    end
+    if i % 64 == 0 then checkpoint(64) end
+   end
+  end
+  names, buffer = buffer, names
+  width = width * 2
+ end
+ for i, name in ipairs(names) do
+  names[i] = { name = name, kind = catalog[name].kind, lower = name:lower() }
+  if i % 64 == 0 then checkpoint(64) end
+ end
+ return names
+end
+
+function K:PrepareEntries()
+ local clock = _G.debugprofilestop
+ local started = clock and clock()
+ local steps = 0
+ local nextCheck = 64
+ local function checkpoint(count)
+  steps = steps + (count or 1)
+  if steps < nextCheck then return end
+  if steps >= 4096 or (started and clock() - started >= 1.5) then
+   coroutine.yield()
+   steps = 0
+   started = clock and clock()
+  end
+  nextCheck = steps + 64
+ end
+ if not A.catalog then
+  if not A.docs then
+   A.docs = addon.APICache:Documents(checkpoint)
+   if not A.docs then A:DiscardCache() end
+  end
+  if not A.docs then return false end
+  A:Catalog(A.docs, checkpoint)
+ end
+ return sortedEntries(A.catalog, checkpoint)
+end
+
 function K:BuildIndex()
  if self.entries then self:ScheduleIndex(); return end
- if not A.ready then return end
- local catalog, names = A.catalog or A.index, {}
- for name in pairs(catalog) do names[#names + 1] = name end
- table.sort(names)
- self.entries = {}
- for _, name in ipairs(names) do
-  local entry = catalog[name]
-  self.entries[#self.entries + 1] = { name = name, kind = entry.kind or 'apiFunctions', lower = name:lower() }
+ if not A.ready or self.prepareTimer then return end
+ if not self.preparing then
+  self.preparing = coroutine.create(function() return self:PrepareEntries() end)
  end
+ local ok, entries
+ repeat
+  ok, entries = coroutine.resume(self.preparing)
+  if not ok then
+   self.preparing = nil
+   error(entries)
+  end
+ until entries ~= nil or self.panel
+ if entries == false then self.preparing = nil; return end
+ if not entries then
+  self.prepareTimer = true
+  C_Timer.After(0, function()
+   self.prepareTimer = nil
+   if not self.panel:IsShown() then return end
+   self:BuildIndex()
+   if self.entries then self:Search() end
+  end)
+  return
+ end
+ self.preparing = nil
+ self.entries = entries
  if self.panel then
   self.indexing, self.nextIndex = true, 1
   self:ScheduleIndex()
@@ -103,7 +180,7 @@ end
 
 function K:Follow(link)
  local name = type(link) == 'string' and link:match('^lwapi:(.+)$')
- if not name or not A.catalog[name] or name == self.panel.selected then return end
+ if not name or not A.catalog or not A.catalog[name] or name == self.panel.selected then return end
  self.history = self.history or {}
  self.history[#self.history + 1] = { name = self.panel.selected, scroll = self.panel.detailScroll:GetVerticalScroll() }
  self:Select(name, true)
@@ -152,7 +229,7 @@ function K:Search(preserve)
  local listOffset = preserve and panel.list:GetVerticalScroll() or 0
  local matches = self:Find(panel.search:GetText())
  local shown = math.min(#matches, 100)
- panel.status:SetText(not A.ready and (A.pending and L.apiPending or L.apiUnavailable) or string.format(L.apiResults, #matches, shown))
+ panel.status:SetText(self.preparing and L.apiPreparing or not A.ready and (A.pending and L.apiPending or L.apiUnavailable) or string.format(L.apiResults, #matches, shown))
  for index = 1, shown do
   local row = panel.rows[index]
   if not row then
@@ -178,7 +255,7 @@ function K:Search(preserve)
  self:IndexStatus()
  if preserve and panel.selected then return end
  if shown > 0 then self:Select(matches[1].name)
- else panel.selected = nil; panel.detail:SetText(A.ready and L.noResults or panel.status:GetText()); self:LayoutDetail() end
+ else panel.selected = nil; panel.detail:SetText(self.entries and L.noResults or panel.status:GetText()); self:LayoutDetail() end
 end
 
 function K:Show(name)
@@ -188,7 +265,7 @@ function K:Show(name)
  if not self.panel then self:Create() end
  if name then self.category = nil; self.panel.category.text:SetText(L.apiAll); self.panel.search:SetText(name) end
  self.panel:Show(); self:Search()
- if name then self:Select(name) end
+ if name and self.entries then self:Select(name) end
  if addon.Query.Console.input then addon.Query.Console.input:ClearFocus() end
  self.panel.search:SetFocus()
 end
@@ -287,7 +364,7 @@ function K:Create()
  end)
  panel.detailContent:SetScript('OnHyperlinkEnter', function(_, link)
   local name = type(link) == 'string' and link:match('^lwapi:(.+)$')
-  if name and A.catalog[name] and addon.DebugUI then
+  if name and A.catalog and A.catalog[name] and addon.DebugUI then
    addon.DebugUI:APITooltip(panel.detailContent, A:Preview(name))
   end
  end)
