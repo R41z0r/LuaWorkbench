@@ -58,6 +58,7 @@ DebugProbe.lua
 DebugCompiler.lua
 Debugger.lua
 DebugUI.lua
+APICache.lua
 APIHelp.lua
 KnowledgeBase.lua
 Inspector.lua

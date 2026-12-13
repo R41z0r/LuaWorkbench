@@ -208,7 +208,11 @@ function Console:ShowError()
 	if not self.input then return end
 	self:UpdateEditorLabel()
 	local line = self.lastError and self.lastError.line
-	if not line then return end
+	if not line then
+		local state = self.input.queryLineNumbers
+		if state and state.errorLine then self:UpdateLineNumbers() end
+		return
+	end
 	local source = self.source or ""
 	local start = 1
 	for _ = 2, line do
@@ -251,6 +255,43 @@ function Console:ReportError(value, stack)
 	end
 end
 
+local function colorLine(row, line, current, errorLine)
+	if line == errorLine then
+		row:SetTextColor(1, 0.25, 0.25)
+	elseif line == current then
+		row:SetTextColor(1, 0.82, 0)
+	else
+		row:SetTextColor(0.6, 0.6, 0.6)
+	end
+end
+
+-- Native cursor callbacks can repeat every frame. Run the scroll handler
+-- first, then reuse the visible rows while their layout is still current.
+local function cursorChanged(console, input, state)
+	local box, scroll = input.editBox, input.scrollFrame
+	local font, size, flags = box:GetFont()
+	local source = console.source or ""
+	local errorLine = console.lastError and console.lastError.line
+	if not state.visible or state.source ~= source or state.errorLine ~= errorLine
+		or state.width ~= box:GetWidth() or state.font ~= font or state.size ~= size
+		or state.flags ~= flags or state.spacing ~= box:GetSpacing()
+		or state.scrollOffset ~= scroll:GetVerticalScroll() or state.viewport ~= scroll:GetHeight() then
+		console:UpdateLineNumbers()
+		return
+	end
+	local cursor = box:GetCursorPosition()
+	if state.cursor == cursor then return end
+	local previous = state.current
+	local current = console:GetLinePosition(source, cursor)
+	state.cursor, state.current = cursor, current
+	if previous ~= current then
+		local oldIndex, newIndex = previous - state.first + 1, current - state.first + 1
+		if state.visible[oldIndex] then colorLine(state.rows[oldIndex], previous, current, errorLine) end
+		if state.visible[newIndex] then colorLine(state.rows[newIndex], current, current, errorLine) end
+	end
+	console:UpdateEditorLabel()
+end
+
 function Console:UpdateLineNumbers()
 	local input = self.input
 	local state = input and input.queryLineNumbers
@@ -290,7 +331,8 @@ function Console:UpdateLineNumbers()
 		end
 		for index = #state.positions, line+1, -1 do state.positions[index] = nil end
 	end
-	local current = self:GetLinePosition(source, editBox:GetCursorPosition())
+	local cursor = editBox:GetCursorPosition()
+	local current = self:GetLinePosition(source, cursor)
 	local errorLine = self.lastError and self.lastError.line
 	local scrollOffset, viewport = scroll:GetVerticalScroll(), scroll:GetHeight()
 	state.measure:SetText(tostring(#state.positions))
@@ -323,18 +365,15 @@ function Console:UpdateLineNumbers()
 			row:SetHeight(size + spacing + 2)
 			row:SetText(line)
    visible[#visible + 1] = { line = line, y = scrollOffset - position.offset, height = position.height, textHeight = row:GetStringHeight() }
-			if line == errorLine then
-				row:SetTextColor(1, 0.25, 0.25)
-			elseif line == current then
-				row:SetTextColor(1, 0.82, 0)
-			else
-				row:SetTextColor(0.6, 0.6, 0.6)
-			end
+			colorLine(row, line, current, errorLine)
 			row:Show()
 		end
 	end
 	for index = used + 1, #state.rows do state.rows[index]:Hide() end
- if addon.DebugUI then addon.DebugUI:UpdateGutter(state, visible) end
+	state.visible, state.first = visible, first
+	state.cursor, state.current, state.errorLine = cursor, current, errorLine
+	state.scrollOffset, state.viewport = scrollOffset, viewport
+	if addon.DebugUI then addon.DebugUI:UpdateGutter(state, visible) end
 	self:UpdateEditorLabel()
  if input.queryEditor then addon.Query.Editor:UpdateCaret(input) end
 end
@@ -344,7 +383,7 @@ function Console:AttachLineNumbers(input)
 	local state = input.queryLineNumberCache or { rows = {} }
 	input.queryLineNumberCache = state
 	state.scripts, state.scrollPoint, state.source = {}, { scroll:GetPoint(1) }, nil
-	state.cursorY = nil
+	state.cursorY, state.visible = nil, nil
 	input.queryLineNumbers = state
 	if not state.gutter then
 		state.gutter = CreateFrame("Frame", nil, input.scrollBG)
@@ -364,7 +403,9 @@ function Console:AttachLineNumbers(input)
 		frame:SetScript(event, function(...)
 			if event == "OnCursorChanged" then state.cursorY = select(3, ...) end
 			if original then original(...) end
-			if self.input == input then self:UpdateLineNumbers() end
+			if self.input ~= input or input.queryLineNumbers ~= state then return end
+			if event == "OnCursorChanged" then cursorChanged(self, input, state)
+			else self:UpdateLineNumbers() end
 		end)
 	end
 	wrap(editBox, "OnCursorChanged")
