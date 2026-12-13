@@ -68,7 +68,6 @@ end
 function W:ShowOptions()
  self:HidePanels(self.optionsFrame)
  if self.syntaxFrame then self.syntaxFrame:Hide() end
- if addon.Diagnostics.panel then addon.Diagnostics.panel:Hide() end
  if addon.Automation.panel then addon.Automation.panel:Hide() end
  if self.helpFrame then self.helpFrame:Hide() end
  if self.optionsFrame then self.optionsFrame:SetShown(not self.optionsFrame:IsShown()); return end
@@ -202,6 +201,32 @@ function W:ShowOptions()
   })
  end)
  section = 3
+ local diagnostics = addon.Diagnostics
+ local errorModes = { { 'auto', L.addonErrorAutomatic }, { 'on', _G.ENABLE }, { 'off', _G.DISABLE } }
+ setting(L.addonErrors, function()
+  if not diagnostics:AvailableGrabber() then return L.addonErrorUnavailable end
+  for _, mode in ipairs(errorModes) do
+   if mode[1] == (options.addonErrorMode or 'auto') then return mode[2] end
+  end
+  return L.addonErrorAutomatic
+ end, function(button, refresh)
+  local entries = {}
+  for _, mode in ipairs(errorModes) do
+   local value = mode[1]
+   entries[#entries + 1] = { text = mode[2], selected = value == (options.addonErrorMode or 'auto'), action = function()
+    options.addonErrorMode = value
+    diagnostics:UpdateAddonErrorSource()
+    refresh()
+   end }
+  end
+  self:OpenMenu(button, entries)
+ end)
+ setting(L.addonErrorPopup, function() return options.addonErrorPopup ~= false and _G.ENABLE or _G.DISABLE end,
+  function()
+   options.addonErrorPopup = options.addonErrorPopup == false
+   if not options.addonErrorPopup then diagnostics:CancelDeferredError() end
+  end, function() return options.addonErrorPopup ~= false end)
+ toggle(L.addonErrorSound, 'addonErrorSound', true)
  setting(L.windowClamp, function() return options.windowClamp ~= false and _G.ENABLE or _G.DISABLE end,
   function() options.windowClamp = options.windowClamp == false; self:ApplyWindowClamp() end,
   function() return options.windowClamp ~= false end)

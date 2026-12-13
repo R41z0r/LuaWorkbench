@@ -51,10 +51,11 @@ function W:RemoveFolder(id)
  self:RefreshTree()
 end
 
-function W:OpenMenu(owner, entries)
- if not self.contextMenu then
-  local menu = CreateFrame('Frame', nil, self.window)
-  self.contextMenu = menu
+function W:OpenMenu(owner, entries, parent)
+ local host = parent or self
+ if not host.contextMenu then
+  local menu = CreateFrame('Frame', nil, parent or self.window)
+  host.contextMenu = menu
   menu:SetFrameStrata('TOOLTIP'); menu:SetClampedToScreen(true); menu:EnableMouse(true)
   UI:Background(menu, { 0.12, 0.14, 0.18, 1 })
   menu.scroll = UI:Scroll(menu)
@@ -84,11 +85,12 @@ function W:OpenMenu(owner, entries)
    if down and not menu:IsMouseOver() then menu:Hide() end
   end)
  end
- local menu = self.contextMenu
+ local menu = host.contextMenu
  menu.waitForMouseRelease = IsMouseButtonDown()
- local width, measured = 242, {}
+ local width, measured, labels = 242, {}, {}
  for index, entry in ipairs(entries) do
-  menu.measure:SetText(entry.text:gsub('|', '||'))
+  labels[index] = UI:AddonIcon(entry.addonName) .. entry.text:gsub('|', '||')
+  menu.measure:SetText(labels[index])
   measured[index] = menu.measure:GetStringWidth()
   width = math.max(width, math.ceil(measured[index]) + 38)
  end
@@ -130,7 +132,7 @@ function W:OpenMenu(owner, entries)
   button.selected:SetShown(entry.selected == true)
   button.marker:SetShown(entry.selected == true)
   button.text:SetTextColor(entry.selected and 0.9 or 0.78, entry.selected and 0.95 or 0.82, entry.selected and 1 or 0.9)
-  button.text:SetText((entry.text:gsub('|', '||')))
+  button.text:SetText(labels[index])
   button:SetPoint('TOPLEFT', 0, -(index - 1) * 28); button:Show()
  end
  for index = #entries + 1, #menu.buttons do menu.buttons[index]:Hide() end

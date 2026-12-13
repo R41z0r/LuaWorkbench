@@ -109,7 +109,6 @@ function S:ShowLibrary(target)
  for _, key in ipairs({ 'optionsFrame', 'syntaxFrame', 'helpFrame', 'contextMenu' }) do
   if W[key] then W[key]:Hide() end
  end
- if addon.Diagnostics and addon.Diagnostics.panel then addon.Diagnostics.panel:Hide() end
  if addon.Automation and addon.Automation.panel then addon.Automation.panel:Hide() end
  if not self.panel then self:CreateLibrary() end
  local panel = self.panel

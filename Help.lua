@@ -4,7 +4,6 @@ local W, UI, L = addon.Workspace, addon.UI, addon.L
 function W:ShowHelp()
  self:HidePanels(self.helpFrame)
  if self.syntaxFrame then self.syntaxFrame:Hide() end
- if addon.Diagnostics.panel then addon.Diagnostics.panel:Hide() end
  if addon.Automation.panel then addon.Automation.panel:Hide() end
  if self.optionsFrame then self.optionsFrame:Hide() end
  if self.contextMenu then self.contextMenu:Hide() end
@@ -173,6 +172,9 @@ function W:ShowHelp()
  section = 4
  text(L.sessionErrors, 15)
  text(L.errorHistoryHelp, 12)
+ text(L.addonErrors, 15)
+ text(L.addonErrorHelp, 12)
+ text(L.minimapErrors, 12)
  text(L.minimizedOutputHelp, 12)
  local function layout()
   local width, y = math.max(200, scroll:GetWidth()), 0

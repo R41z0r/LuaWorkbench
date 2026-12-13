@@ -27,7 +27,7 @@ end
 
 function Workspace:HidePanels(except)
  for _, panel in ipairs({ addon.KnowledgeBase and addon.KnowledgeBase.panel or false, self.optionsFrame or false, self.syntaxFrame or false, self.helpFrame or false,
-  addon.Automation and addon.Automation.panel or false, addon.Diagnostics and addon.Diagnostics.panel or false,
+  addon.Automation and addon.Automation.panel or false,
   addon.Snippets and addon.Snippets.panel or false, addon.Navigation and addon.Navigation.snapshot or false,
  }) do if panel and panel ~= except then panel:Hide() end end
 end
@@ -494,7 +494,7 @@ function Workspace:Build()
   self:EndRename(false)
   if self.contextMenu then self.contextMenu:Hide() end
   if addon.Automation.panel then addon.Automation.panel:Hide() end
-  for _, panel in ipairs({ addon.KnowledgeBase and addon.KnowledgeBase.panel or false, self.optionsFrame or false, self.helpFrame or false, self.syntaxFrame or false, addon.Diagnostics.panel or false, addon.Snippets and addon.Snippets.panel or false, addon.Navigation and addon.Navigation.snapshot or false }) do
+  for _, panel in ipairs({ addon.KnowledgeBase and addon.KnowledgeBase.panel or false, self.optionsFrame or false, self.helpFrame or false, self.syntaxFrame or false, addon.Snippets and addon.Snippets.panel or false, addon.Navigation and addon.Navigation.snapshot or false }) do
    if panel then panel:Hide() end
   end
   self:Capture(); GameTooltip:Hide()
@@ -703,7 +703,10 @@ SLASH_LUAWORKBENCH2 = '/luaeditor'
 SLASH_LUAWORKBENCH3 = '/lua'
 SLASH_LUAWORKBENCH4 = '/le'
 SlashCmdList.LUAWORKBENCH = function(message)
- if message and message:lower():match('^%s*minimap%s*$') then Workspace:ToggleMinimap() else Workspace:Show() end
+ local command = (message or ''):lower():match('^%s*(%S+)%s*$')
+ if command == 'minimap' then Workspace:ToggleMinimap()
+ elseif command == 'errors' then addon.Diagnostics:ShowErrors(nil, true)
+ else Workspace:Show() end
 end
 
 function Workspace:Minimize()
@@ -726,6 +729,7 @@ function Workspace:Minimize()
   restore:SetPoint('RIGHT', -32, 0)
   local errors = UI:Button(bar, '!', L.sessionErrors, function() addon.Diagnostics:ShowErrors() end)
   errors:SetPoint('RIGHT', restore, 'LEFT', -2, 0)
+  addon.Diagnostics.miniErrorButton = errors
   addon.Diagnostics.miniBadge = UI:Text(errors, '', 9); addon.Diagnostics.miniBadge:SetPoint('BOTTOMRIGHT', 2, 0)
   addon.Diagnostics:UpdateBadge()
   local close = UI:Button(bar, 'close', _G.CLOSE, function()
@@ -746,15 +750,22 @@ function Workspace:UpdateMinimap()
    type = 'launcher',
    label = 'LuaWorkbench',
    icon = 'Interface\\AddOns\\!!!LuaWorkbench\\Assets\\Icon.tga',
-   OnClick = function() self:Show() end,
+   OnClick = function(_, button)
+    if button == 'RightButton' then addon.Diagnostics:ShowErrors(nil, true)
+    else self:Show() end
+   end,
    OnTooltipShow = function(tooltip)
     tooltip:AddLine('LuaWorkbench', 0.85, 0.9, 1)
     tooltip:AddLine(L.minimapHint, 1, 1, 1, true)
+    tooltip:AddLine(L.minimapErrors, 1, 1, 1, true)
+    local count = addon.Diagnostics:ErrorCount()
+    if count > 0 then tooltip:AddDoubleLine(L.sessionErrors, tostring(count), 1, 0.6, 0.4, 1, 0.6, 0.4) end
    end,
   })
   icons:Register('LuaWorkbench', self.broker, self.db.minimap)
  end
  if self.db.minimap.hide then icons:Hide('LuaWorkbench') else icons:Show('LuaWorkbench') end
+ if icons.GetMinimapButton then addon.Diagnostics:AttachErrorIndicator(icons:GetMinimapButton('LuaWorkbench')) end
 end
 
 function Workspace:ToggleMinimap()
