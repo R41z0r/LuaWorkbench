@@ -51,6 +51,24 @@ function UI:Text(parent, text, size)
  return label
 end
 
+-- Only TOC metadata can supply texture markup. Escape the visible name separately.
+local addonIcons = {}
+function UI:AddonIcon(name)
+ if not name or name == '' then return '' end
+ if addonIcons[name] then return addonIcons[name] end
+ local metadata = _G.C_AddOns and _G.C_AddOns.GetAddOnMetadata or _G.GetAddOnMetadata
+ if not metadata then return '' end
+ local function read(key)
+  local ok, value = pcall(metadata, name, key)
+  if ok and type(value) == 'string' and value ~= '' and not value:find('[|:\r\n]') then return value end
+ end
+ local texture = read('IconTexture')
+ local atlas = not texture and read('IconAtlas')
+ local icon = texture and ('|T' .. texture .. ':15:15|t ') or atlas and ('|A:' .. atlas .. ':15:15|a ') or ''
+ addonIcons[name] = icon
+ return icon
+end
+
 function UI:Tooltip(frame, text)
  frame:SetScript("OnEnter", function()
   GameTooltip:SetOwner(frame, "ANCHOR_RIGHT")
@@ -125,6 +143,8 @@ function UI:Button(parent, icon, tooltip, callback, color, borderHover)
   texture:SetSize(18, 18); texture:SetPoint("CENTER")
   texture:SetTexture(icon == "search" and "Interface\\Common\\UI-Searchbox-Icon" or "Interface\\Buttons\\UI-OptionsButton")
   if icon == "options" then texture:SetDesaturated(true); texture:SetVertexColor(0.78, 0.82, 0.9, 1) end
+ elseif icon == "!" then
+  line(0, 7, 0, -2); line(0, -5, 0, -7)
  elseif icon == "frameStack" or icon == "inspector" then
   line(-7, 3, 3, 3); line(3, 3, 3, -7); line(3, -7, -7, -7); line(-7, -7, -7, 3)
   line(-3, 7, 7, 7); line(7, 7, 7, -3); line(5, -3, 7, -3)
@@ -423,9 +443,15 @@ function UI:MovablePanel(panel, key)
   panel:SetPoint('CENTER', UIParent, 'CENTER', x / ratio, y / ratio)
  end
  local function stop()
-  if not panel.dragging then return end
+  if not panel.dragging and not panel.resizingPanel then return end
   panel.dragging = nil
   panel:StopMovingOrSizing()
+  if panel.resizingPanel then
+   panel.resizingPanel = nil
+   local db = addon.Workspace.db
+   db.panelSizes = db.panelSizes or {}
+   db.panelSizes[key] = { width = panel:GetWidth(), height = panel:GetHeight() }
+  end
   local x, y = panel:GetCenter()
   if not x or not y then return end
   local db, ratio = addon.Workspace.db, scale()
@@ -442,4 +468,5 @@ function UI:MovablePanel(panel, key)
  panel:HookScript('OnShow', restore)
  panel.RestorePanelPosition = restore
  panel.dragHandle = handle
+ return stop
 end

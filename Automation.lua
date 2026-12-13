@@ -167,6 +167,7 @@ function A:OnEvent(event, ...)
   if self.initialized then return end
   W:Initialize()
   self.initialized = true
+  addon.Diagnostics:InitializeAddonErrors()
   self:Refresh()
   W:UpdateMinimap()
   if addon.Debugger then addon.Debugger:RestoreStartup() end
@@ -242,7 +243,6 @@ function A:Toggle(owner)
  if self.panel:IsShown() and self.owner == owner then self.panel:Hide(); return end
  if W.optionsFrame then W.optionsFrame:Hide() end
  if W.syntaxFrame then W.syntaxFrame:Hide() end
- if addon.Diagnostics.panel then addon.Diagnostics.panel:Hide() end
  if W.helpFrame then W.helpFrame:Hide() end
  if W.contextMenu then W.contextMenu:Hide() end
  Console.input:ClearFocus()
