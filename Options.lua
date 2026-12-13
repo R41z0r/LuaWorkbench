@@ -227,6 +227,7 @@ function W:ShowOptions()
    if not options.addonErrorPopup then diagnostics:CancelDeferredError() end
   end, function() return options.addonErrorPopup ~= false end)
  toggle(L.addonErrorSound, 'addonErrorSound', true)
+ toggle(L.addonErrorSave, 'saveErrorSessions', true)
  setting(L.windowClamp, function() return options.windowClamp ~= false and _G.ENABLE or _G.DISABLE end,
   function() options.windowClamp = options.windowClamp == false; self:ApplyWindowClamp() end,
   function() return options.windowClamp ~= false end)

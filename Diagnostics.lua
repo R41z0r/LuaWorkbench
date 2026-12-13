@@ -17,6 +17,119 @@ local function sessionError(entry, session)
  return type(entry) == 'table' and entry.session == session and not entry.source
 end
 
+-- BugGrabber reuses the same object and cumulative counter across reloads.
+-- Keep live references out of SavedVariables and snapshot only at logout.
+local function sessionCount(entry)
+ local count = tonumber(entry.counter) or 1
+ return math.max(1, count - (D.counterBase and D.counterBase[entry] or 0))
+end
+
+local function history()
+ return W.db.addonErrorHistory or {}
+end
+
+function D:BeginErrorSession(grabber)
+ if self.sessionGrabber == grabber and self.sessionID == grabber:GetSessionId() then return end
+ self.sessionGrabber, self.sessionID = grabber, grabber:GetSessionId()
+ self.sessionSaved = nil
+ self.sessionStart = _G.time and _G.time() or nil
+ self.counterBase = setmetatable({}, { __mode = 'k' })
+ local early
+ for _, entry in ipairs(grabber:GetDB() or {}) do
+  if type(entry) == 'table' and not entry.source then
+   if entry.session ~= self.sessionID then
+    self.counterBase[entry] = tonumber(entry.counter) or 1
+   elseif (tonumber(entry.counter) or 1) > 1 then
+    -- A repeated error may already have moved to this session before registration.
+    early = early or {}
+    early[Console:FormatStack(entry.message)] = entry
+   end
+  end
+ end
+ if early then
+  for _, session in ipairs(history()) do
+   for _, old in ipairs(session.entries) do
+    local entry = early[old.message]
+    if entry and old.total and old.total < entry.counter and old.session < self.sessionID then
+     self.counterBase[entry], early[old.message] = old.total, nil
+    end
+   end
+  end
+ end
+end
+
+function D:SaveErrorSession()
+ if not self.grabber or W.db.options.saveErrorSessions == false or self.sessionSaved then return end
+ local entries = {}
+ local version, build = _G.GetBuildInfo()
+ local db, id = self.grabber:GetDB(), self.grabber:GetSessionId()
+ for i = #db, 1, -1 do
+  local entry = db[i]
+  if sessionError(entry, id) then
+   entries[#entries + 1] = {
+    message = Console:FormatStack(entry.message),
+    stack = entry.stack and Console:FormatStack(entry.stack),
+    locals = entry.locals and Console:FormatStack(entry.locals),
+    time = entry.time, counter = sessionCount(entry), total = tonumber(entry.counter), session = id,
+   }
+  end
+ end
+ if #entries == 0 then return end
+ local saved = history()
+ table.insert(saved, 1, { started = self.sessionStart or _G.time(), version = version, build = build, entries = entries })
+ while #saved > 10 do table.remove(saved) end
+ W.db.addonErrorHistory = saved
+ self.sessionSaved = true
+end
+
+local function sessionName(scope)
+ if scope == 'all' then return L.addonErrorSessionsAll end
+ if not scope then return L.addonErrorSessionCurrent end
+ return _G.date('%Y-%m-%d %H:%M:%S', scope.started)
+end
+
+function D:SelectErrorSession(scope)
+ self.errorScope, self.addonFilter, self.selected = scope, nil, nil
+ self.panel.errorList:SetVerticalScroll(0)
+ self:RefreshErrors()
+end
+
+function D:OpenSessionFilter(button)
+ local entries = {}
+ local function choice(scope, text, count)
+  entries[#entries + 1] = {
+   text = text .. '  (' .. count .. ')', selected = self.errorScope == scope,
+   action = function() self:SelectErrorSession(scope) end,
+  }
+ end
+ local saved, total = history(), #self.addonErrors
+ for _, session in ipairs(saved) do total = total + #session.entries end
+ choice(nil, sessionName(nil), #self.addonErrors)
+ choice('all', sessionName('all'), total)
+ for index, session in ipairs(saved) do
+  local prefix = index == 1 and (L.addonErrorSessionPrevious .. '  ·  ') or ''
+  choice(session, prefix .. sessionName(session) .. '  ·  ' .. session.version, #session.entries)
+ end
+ W:OpenMenu(button, entries, button)
+end
+
+function D:SessionEntries()
+ if not self.errorScope then return self.addonErrors end
+ local entries, owners = {}, {}
+ if self.errorScope == 'all' then
+  for _, entry in ipairs(self.addonErrors) do entries[#entries + 1] = entry end
+ end
+ for _, session in ipairs(history()) do
+  if self.errorScope == 'all' or session == self.errorScope then
+   for _, entry in ipairs(session.entries) do
+    entries[#entries + 1] = entry
+    owners[entry] = session
+   end
+  end
+ end
+ return entries, owners
+end
+
 -- Keep the broker's own texture and click/drag handling intact. Only the
 -- red overlay animates, and only while a new error is waiting to be viewed.
 function D:AttachErrorIndicator(button)
@@ -58,7 +171,7 @@ function D:RefreshAddonErrors()
   end
  end
  if #errors == 0 then
-  self.addonFilter = nil
+  if not self.errorScope then self.addonFilter = nil end
   self.unreadAddonError, self.latestAddonError = nil, nil
  elseif #self.addonErrors == 0 and not self.latestAddonError then
   self.unreadAddonError = tostring(errors[1])
@@ -102,6 +215,7 @@ function D:NotifyAddonError(errorID)
 end
 
 function D:OnAddonError(errorID)
+ if not self.grabber or not sessionError(self.grabber:GetErrorByID(errorID), self.grabber:GetSessionId()) then return end
  -- Repeated errors keep their original position in BugGrabber's database.
  self.latestAddonError, self.unreadAddonError = errorID, errorID
  self.pendingAddonError = errorID
@@ -129,12 +243,13 @@ function D:UpdateAddonErrorSource()
  self.grabber = grabber
  self.pendingAddonError, self.latestAddonError = nil, nil
  if grabber then
+  self:BeginErrorSession(grabber)
   registry:RegisterCallback(bugGrabbedEvent, function(owner, errorID) owner:OnAddonError(errorID) end, self)
   -- BugGrabber suppresses its fallback chat links for the rest of this UI session.
   registry:TriggerEvent('BugGrabber.DisplayRegistered')
  else
   self:CancelDeferredError()
-  self.addonTab = nil
+  self.addonTab, self.errorScope, self.addonFilter = nil, nil, nil
  end
  self:RefreshAddonErrors()
  if self.panel then
@@ -148,8 +263,11 @@ function D:InitializeAddonErrors()
  self.addonEvents = events
  events:RegisterEvent('ADDON_LOADED')
  events:RegisterEvent('PLAYER_LOGIN')
+ events:RegisterEvent('PLAYER_LOGOUT')
  events:SetScript('OnEvent', function(_, event, name)
-  if event == 'PLAYER_REGEN_ENABLED' then
+  if event == 'PLAYER_LOGOUT' then
+   self:SaveErrorSession()
+  elseif event == 'PLAYER_REGEN_ENABLED' then
    local pending = self.deferredAddonError
    self:CancelDeferredError()
    if self.grabber and pending and self.grabber:GetErrorByID(pending) then self:OpenAddonError(pending) end
@@ -194,8 +312,31 @@ function D:Record(message, stack, id, name, event)
  end
 end
 
+StaticPopupDialogs.LUAWORKBENCH_CLEAR_HISTORY = {
+ text = L.addonErrorClearConfirm,
+ button1 = _G.ACCEPT, button2 = _G.CANCEL,
+ OnAccept = function(_, scope)
+  if not D.grabber or not D.addonTab or scope ~= D.errorScope then return end
+  if scope == 'all' then
+   W.db.addonErrorHistory = nil
+   D.errorScope = nil
+   D:ClearAddonErrors()
+  else
+   for index, session in ipairs(history()) do
+    if session == scope then table.remove(history(), index); break end
+   end
+   D:SelectErrorSession(nil)
+  end
+ end,
+ timeout = 0, whileDead = true, hideOnEscape = true, preferredIndex = 3,
+}
+
 function D:ClearAddonErrors()
  if not self.grabber or not self.addonTab then return end
+ if self.errorScope then
+  StaticPopup_Show('LUAWORKBENCH_CLEAR_HISTORY', sessionName(self.errorScope), nil, self.errorScope)
+  return
+ end
  -- Reset() would also erase previous sessions and received reports.
  local db, session = self.grabber:GetDB(), self.grabber:GetSessionId()
  for i = #(db or {}), 1, -1 do
@@ -328,7 +469,8 @@ end
 
 function D:OpenAddonFilter(button)
  local names, seen, entries = {}, {}, {}
- for _, entry in ipairs(self.addonErrors) do
+ local errors = self:SessionEntries()
+ for _, entry in ipairs(errors) do
   local name = errorAddon(entry)
   if not seen[name] then names[#names + 1] = name; seen[name] = true end
  end
@@ -390,6 +532,7 @@ function D:LayoutErrorTabs()
  end
  panel.clearAddonErrors:SetShown(self.addonTab == true)
  panel.clearErrors:SetShown(not self.addonTab)
+ panel.sessionFilter:SetShown(self.addonTab == true)
  panel.addonFilter:SetShown(self.addonTab == true)
  panel.errorSearch:SetShown(self.addonTab == true)
  local listTop = self.addonTab and -98 or (available and -66 or -38)
@@ -409,46 +552,23 @@ function D:SelectErrorTab(addonTab, entry)
  self:RefreshErrors()
 end
 
-function D:RefreshErrors()
- if not self.panel then return end
- local addonTab = self.addonTab
- local errors = self.errors
- if addonTab then
-  local query = self.panel.errorSearch:GetText():lower()
-  local filter = self.panel.addonFilter
-  local name = filterName(self.addonFilter):gsub('|', '||')
-  local caption = UI:AddonIcon(self.addonFilter) .. name
-  if filter.label:GetText() ~= caption then
-   filter.label:SetText(caption)
-   UI:Tooltip(filter, name)
-  end
-  errors = self.addonErrors
-  if query ~= '' or self.addonFilter then
-   errors = {}
-   local function matches(value)
-    return value and Console:FormatStack(value):lower():find(query, 1, true)
-   end
-   for _, entry in ipairs(self.addonErrors) do
-    if (not self.addonFilter or errorAddon(entry) == self.addonFilter)
-     and (query == '' or matches(entry.message) or matches(entry.stack) or matches(entry.locals)) then
-     errors[#errors + 1] = entry
-    end
-   end
-  end
- end
- local previous = self.displayedEntry
- local found = false
- for _, entry in ipairs(errors) do if entry == self.selected then found = true; break end end
- if not found then self.selected = errors[1] end
- local offset = self.detail.scrollFrame:GetVerticalScroll()
- for index, entry in ipairs(errors) do
-  local row = self.rows[index]
+-- Only create rows for the viewport, even when showing all saved sessions.
+function D:DrawErrorRows()
+ local errors, owners, addonTab = self.listErrors, self.listOwners, self.listAddonTab
+ if not errors then return end
+ local scroll = self.panel.errorList
+ local first = math.floor(scroll:GetVerticalScroll() / 26) + 1
+ local visible = math.min(math.ceil(scroll:GetHeight() / 26) + 1, #errors - first + 1)
+ for slot = 1, visible do
+  local index = first + slot - 1
+  local entry = errors[index]
+  local row = self.rows[slot]
   if not row then
    row = CreateFrame('Button', nil, self.content); row:SetHeight(24)
    row.label = UI:Text(row, '', 11); row.label:SetPoint('LEFT', 6, 0); row.label:SetPoint('RIGHT', -6, 0); row.label:SetWordWrap(false)
    row.background = UI:Background(row)
    row:SetScript('OnClick', function() self.selected = row.entry; self:RefreshErrors() end)
-   self.rows[index] = row
+   self.rows[slot] = row
   end
   row.entry = entry
   local label
@@ -461,20 +581,68 @@ function D:RefreshErrors()
     local folder, file = headline:match('^%[?Interface[/\\][Aa]dd[Oo]ns[/\\]([^/\\]+)[/\\](.*)$')
     if folder == name then headline = file:gsub('%.lua%]:', '.lua:', 1) end
    end
-   label = ('×%s  %s'):format(entry.counter or 1, headline)
+   local archived = owners and owners[entry]
+   local stamp = type(entry.time) == 'number' and _G.date(self.errorScope == 'all' and '%Y-%m-%d %H:%M:%S' or '%H:%M:%S', entry.time) or ''
+   prefix = tint(archived and '929fae' or 'b9d6f5', stamp) .. '  ' .. prefix
+   label = ('×%s  %s'):format(sessionCount(entry), headline)
   else
    label = entry.time .. '  ' .. entry.name .. '  [' .. (entry.event or L.manualRun) .. ']  ×' .. entry.count
   end
+  row.label:SetAlpha(self.errorScope == 'all' and owners and owners[entry] and 0.75 or 1)
   row.label:SetText(prefix .. label:gsub('|', '||'))
   row:SetPoint('TOPLEFT', 0, -(index - 1) * 26); row:SetPoint('TOPRIGHT', 0, -(index - 1) * 26)
   row.background:SetColorTexture(unpack(self.selected == entry and { 0.12, 0.24, 0.38, 1 } or UI.colors.panel))
   row:Show()
  end
- for index = #errors + 1, #self.rows do
+ for index = math.max(1, visible + 1), #self.rows do
   self.rows[index].entry = nil
   self.rows[index]:Hide()
  end
+end
+
+function D:RefreshErrors()
+ if not self.panel then return end
+ local addonTab = self.addonTab
+ local errors, owners = self.errors, nil
+ if addonTab then
+  local scope = self.errorScope
+  local sessionLabel = sessionName(scope)
+  if self.panel.sessionFilter.label:GetText() ~= sessionLabel then
+   self.panel.sessionFilter.label:SetText(sessionLabel)
+   UI:Tooltip(self.panel.sessionFilter, sessionLabel)
+   UI:Tooltip(self.panel.clearAddonErrors, scope and L.addonErrorClearConfirm:format(sessionLabel) or L.clearAddonErrorsHint)
+  end
+  local query = self.panel.errorSearch:GetText():lower()
+  local filter = self.panel.addonFilter
+  local name = filterName(self.addonFilter):gsub('|', '||')
+  local caption = UI:AddonIcon(self.addonFilter) .. name
+  if filter.label:GetText() ~= caption then
+   filter.label:SetText(caption)
+   UI:Tooltip(filter, name)
+  end
+  errors, owners = self:SessionEntries()
+  if query ~= '' or self.addonFilter then
+   local unfiltered = errors
+   errors = {}
+   local function matches(value)
+    return value and Console:FormatStack(value):lower():find(query, 1, true)
+   end
+   for _, entry in ipairs(unfiltered) do
+    if (not self.addonFilter or errorAddon(entry) == self.addonFilter)
+     and (query == '' or matches(entry.message) or matches(entry.stack) or matches(entry.locals)) then
+     errors[#errors + 1] = entry
+    end
+   end
+  end
+ end
+ local previous = self.displayedEntry
+ local found = false
+ for _, entry in ipairs(errors) do if entry == self.selected then found = true; break end end
+ if not found then self.selected = errors[1] end
+ local offset = self.detail.scrollFrame:GetVerticalScroll()
+ self.listErrors, self.listOwners, self.listAddonTab = errors, owners, addonTab
  self.content:SetHeight(math.max(1, #errors * 26))
+ self:DrawErrorRows()
  local entry = self.selected
  local source = entry and addonTab and errorAddon(entry) or ''
  self.detail.label:SetText(source ~= '' and (L.errorDetails .. '   ·   ' .. UI:AddonIcon(source) .. source:gsub('|', '||')) or L.errorDetails)
@@ -482,7 +650,10 @@ function D:RefreshErrors()
  if entry and addonTab then
   local when = type(entry.time) == 'number' and _G.date('%Y-%m-%d %H:%M:%S', entry.time) or ''
   local version, build = _G.GetBuildInfo()
-  header = ('WoW %s (%s)  %s  ×%s'):format(version, build, when, entry.counter or 1)
+  local archived = owners and owners[entry]
+  if archived then version, build = archived.version, archived.build end
+  header = ('WoW %s (%s)  %s  ×%s'):format(version, build, when, sessionCount(entry))
+  if archived then header = header .. '  ·  ' .. L.addonErrorSessionStart:format(sessionName(archived)) end
   message = Console:FormatStack(entry.message)
   stack = entry.stack and Console:FormatStack(entry.stack)
   variables = entry.locals and Console:FormatStack(entry.locals)
@@ -517,10 +688,14 @@ function D:ShowErrors(errorID, latest)
  if not latest and not errorID and self.panel and self.panel:IsVisible() then self.panel:Hide(); return end
  W:Initialize()
  if not self.panel then self:BuildErrors() end
+ if not self.panel:IsVisible() or latest or errorID then
+  self.errorScope, self.addonFilter = nil, nil
+  self.panel.errorList:SetVerticalScroll(0)
+ end
+ self:RefreshAddonErrors()
  self.panel:Show()
  self.panel:Raise()
- self:RefreshAddonErrors()
- if latest or errorID or (#self.errors == 0 and #self.addonErrors > 0) then
+ if latest or errorID or (#self.errors == 0 and (#self.addonErrors > 0 or #history() > 0)) then
   local id = errorID or self.latestAddonError
   local entry = self.grabber and id and self.grabber:GetErrorByID(id)
   local useAddon = self.grabber and (entry or #self.addonErrors > 0 or #self.errors == 0)
@@ -590,16 +765,25 @@ function D:BuildErrors()
  panel.clearErrors:SetFrameLevel(panel.dragHandle:GetFrameLevel() + 1)
  title:SetPoint('TOPRIGHT', panel.clearErrors, 'TOPLEFT', -6, -8)
  panel.clearAddonErrors = UI:Action(panel, 'clear', L.clearOutputAction, L.clearAddonErrorsHint, function() self:ClearAddonErrors() end)
- panel.clearAddonErrors:SetPoint('TOPRIGHT', -16, -64)
- local filter = UI:Button(panel, '', L.addonErrorAll, function() self:OpenAddonFilter(panel.addonFilter) end, nil, true)
- panel.addonFilter = filter
- filter:SetPoint('TOPLEFT', 16, -64); filter:SetWidth(135)
- UI:Background(filter, UI.colors.hover)
- filter.label = UI:Text(filter, L.addonErrorAll, 11)
- filter.label:SetPoint('LEFT', 7, 0); filter.label:SetPoint('RIGHT', -20, 0); filter.label:SetWordWrap(false)
- UI:Text(filter, 'v', 11):SetPoint('RIGHT', -6, 0)
+ panel.clearAddonErrors:SetPoint('RIGHT', close, 'LEFT', -4, 0)
+ panel.clearAddonErrors:SetFrameLevel(panel.dragHandle:GetFrameLevel() + 1)
+ local function dropdown(text, open)
+  local button
+  button = UI:Button(panel, '', text, function() open(self, button) end, nil, true)
+  UI:Background(button, UI.colors.hover)
+  button.label = UI:Text(button, text, 11)
+  button.label:SetPoint('LEFT', 7, 0); button.label:SetPoint('RIGHT', -20, 0); button.label:SetWordWrap(false)
+  UI:Text(button, 'v', 11):SetPoint('RIGHT', -6, 0)
+  button:HookScript('OnHide', function() if button.contextMenu then button.contextMenu:Hide() end end)
+  return button
+ end
+ local session = dropdown(L.addonErrorSessionCurrent, self.OpenSessionFilter)
+ local filter = dropdown(L.addonErrorAll, self.OpenAddonFilter)
+ panel.sessionFilter, panel.addonFilter = session, filter
+ session:SetPoint('TOPLEFT', 16, -64)
+ filter:SetPoint('TOPLEFT', session, 'TOPRIGHT', 6, 0)
  local search = CreateFrame('EditBox', nil, panel); panel.errorSearch = search
- search:SetPoint('TOPLEFT', filter, 'TOPRIGHT', 6, 0); search:SetPoint('TOPRIGHT', panel.clearAddonErrors, 'TOPLEFT', -8, 0); search:SetHeight(28)
+ search:SetPoint('TOPLEFT', filter, 'TOPRIGHT', 6, 0); search:SetPoint('TOPRIGHT', -16, -64); search:SetHeight(28)
  search:SetAutoFocus(false); search:SetFontObject(ChatFontNormal); search:SetTextInsets(7, 26, 0, 0)
  UI:Background(search, UI.colors.hover); UI:Tooltip(search, L.searchAddonErrors)
  local placeholder = UI:Text(search, L.searchAddonErrors, 11); placeholder:SetPoint('LEFT', 7, 0); placeholder:SetAlpha(0.6)
@@ -612,17 +796,19 @@ function D:BuildErrors()
  search:SetScript('OnEnterPressed', function(box) box:ClearFocus() end)
  search:SetScript('OnEscapePressed', function(box) box:ClearFocus() end)
  local scroll = UI:Scroll(panel); panel.errorList = scroll
- local function sizeList(_, _, height)
+ local function sizeList(_, width, height)
+  session:SetWidth(math.min(155, width * 0.3))
+  filter:SetWidth(math.min(125, width * 0.24))
   scroll:SetHeight(26 * math.max(2, math.min(7, math.floor(height / 120))))
  end
  panel:SetScript('OnSizeChanged', sizeList)
  sizeList(panel, panel:GetWidth(), panel:GetHeight())
  self.content = CreateFrame('Frame', nil, scroll); self.content:SetSize(math.max(1, panel:GetWidth() - 44), 1); scroll:SetScrollChild(self.content)
- scroll:SetScript('OnSizeChanged', function(_, width) self.content:SetWidth(width) end)
  self.rows = {}
+ scroll:SetScript('OnSizeChanged', function(_, width) self.content:SetWidth(width); self:DrawErrorRows() end)
+ scroll:HookScript('OnVerticalScroll', function() self:DrawErrorRows() end)
  self.detail = UI:Editor(panel, L.errorDetails, true)
  self.detail.label:SetHeight(18); self.detail.label:SetWordWrap(false)
- filter:HookScript('OnHide', function() if filter.contextMenu then filter.contextMenu:Hide() end end)
  panel:HookScript('OnHide', function() self.detail:ClearFocus() end)
  local copy = UI:Action(self.detail.frame, 'copy', L.copyOutputAction, L.copyOutputHint, function() self.detail:SetFocus(); self.detail:HighlightText() end)
  panel.copyError = copy
