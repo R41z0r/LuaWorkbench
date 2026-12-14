@@ -610,7 +610,7 @@ function Editor:UpdateCaret(input, notify)
  if not cursor or cursor.position ~= box:GetCursorPosition() or cursor.source ~= box:GetText() then return end
  local x = cursor.x
  if cursor.position == 0 or cursor.source:sub(cursor.position, cursor.position) == '\n' then x = box:GetTextInsets() end
- local y, height = self:CaretGeometry(input, x, cursor.y, cursor.height)
+ local y, height = self:CaretGeometry(input, x, cursor.y, cursor.height, cursor.position)
  local changed = state.caretX ~= x or state.caretY ~= y or state.caretHeight ~= height
  local width = box:GetWidth()
  if changed or state.caretWidth ~= width then
@@ -989,13 +989,16 @@ function Editor:Attach(input)
    and frame:GetText() == completion.keySource and frame:GetCursorPosition() ~= completion.keyCursor then
    state.busy = true; frame:SetCursorPosition(completion.keyCursor); state.busy = nil; return
   end
-  if not state.busy and frame:GetText() == state.source then state.lastCursor = frame:GetCursorPosition() end
-  local previous = state.cursorRect
   local position, source = frame:GetCursorPosition(), frame:GetText()
-  state.cursorRect = {x=x, y=y, width=width, height=height, position=position, source=source}
+  if not state.busy and source == state.source then state.lastCursor = position end
+  local rect = state.cursorRect
+  local moved = not rect or rect.position ~= position or rect.source ~= source or rect.x ~= x or rect.y ~= y
+  if not rect then rect = {}; state.cursorRect = rect end
+  rect.x, rect.y, rect.width, rect.height = x, y, width, height
+  rect.position, rect.source = position, source
   state.cursorCallback = original
   self:UpdateCaret(input, true)
-  if not previous or previous.position ~= position or previous.source ~= source or previous.x ~= x or previous.y ~= y then state.elapsed = 0 end
+  if moved then state.elapsed = 0 end
  end)
  wrap('OnUpdate', function(original, frame, elapsed)
   if original then original(frame, elapsed) end
