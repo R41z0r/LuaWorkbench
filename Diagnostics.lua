@@ -231,6 +231,19 @@ function D:OnAddonError(errorID)
  end)
 end
 
+local function suppressBlizzardErrors(self)
+ local frame = _G.ScriptErrorsFrame
+ if not frame or self.grabber ~= _G.BugGrabber then return end
+ if self.hookedErrorFrame ~= frame then
+  -- HookScript persists when the user changes error displays.
+  frame:HookScript('OnShow', function(shown)
+   if self.grabber and self.grabber == _G.BugGrabber then shown:Hide() end
+  end)
+  self.hookedErrorFrame = frame
+ end
+ if frame:IsShown() then frame:Hide() end
+end
+
 function D:UpdateAddonErrorSource()
  local mode = W.db.options.addonErrorMode
  local isLoaded = _G.C_AddOns and _G.C_AddOns.IsAddOnLoaded or _G.IsAddOnLoaded
@@ -244,6 +257,7 @@ function D:UpdateAddonErrorSource()
  self.pendingAddonError, self.latestAddonError = nil, nil
  if grabber then
   self:BeginErrorSession(grabber)
+  suppressBlizzardErrors(self)
   registry:RegisterCallback(bugGrabbedEvent, function(owner, errorID) owner:OnAddonError(errorID) end, self)
   -- BugGrabber suppresses its fallback chat links for the rest of this UI session.
   registry:TriggerEvent('BugGrabber.DisplayRegistered')
