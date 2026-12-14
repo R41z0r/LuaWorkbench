@@ -852,6 +852,7 @@ function D:RefreshErrors()
    UI:Tooltip(self.panel.clearAddonErrors, hint)
   end
   local query = self.panel.errorSearch:GetText():lower()
+  self.listSearchEmpty = query == ''
   local filter = self.panel.addonFilter
   local name = filterName(self.addonFilter):gsub('|', '||')
   local caption = UI:AddonIcon(self.addonFilter) .. name
@@ -956,7 +957,8 @@ function D:ShowErrors(errorID, latest, blocks)
   local id = errorID or latestNativeID(self.grabber) or self.latestAddonError
   local entry = self.grabber and id and self.grabber:GetErrorByID(id)
   self.addonFilter = nil
-  self.panel.errorSearch:SetText('')
+  local search = self.panel.errorSearch
+  if search:GetText() ~= '' then search:SetText('') end
   self:SelectErrorTab(true, entry)
  else
   self:SelectErrorTab(false)
@@ -1062,7 +1064,10 @@ function D:BuildErrors()
  local placeholder = UI:Text(search, L.searchAddonErrors, 11); placeholder:SetPoint('LEFT', 7, 0); placeholder:SetAlpha(0.6)
  placeholder:SetPoint('RIGHT', -6, 0); placeholder:SetWordWrap(false)
  search:SetScript('OnTextChanged', function(box)
-  placeholder:SetShown(box:GetText() == '')
+  local empty = box:GetText() == ''
+  placeholder:SetShown(empty)
+  -- The first empty notification can arrive after the unfiltered list was drawn.
+  if empty and self.listSearchEmpty then return end
   if self.addonTab then self.panel.errorList:SetVerticalScroll(0); self:RefreshErrors() end
  end)
  UI:SearchClear(search)
