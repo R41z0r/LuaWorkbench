@@ -861,7 +861,14 @@ function D:RefreshErrors()
   end
   errors, owners = self:SessionEntries()
   if query == '' then
-   self.searchCache = nil
+   -- Reuse the bounded hash storage while the panel stays open, never its texts.
+   local cache = self.searchCache
+   if cache and (#errors == 0 or not _G.wipe) then
+    self.searchCache = nil
+   elseif cache and cache.count > 0 then
+    _G.wipe(cache.fields)
+    cache.count, cache.bytes = 0, 0
+   end
   elseif not self.searchCache then
    self.searchCache = { fields = {}, count = 0, bytes = 0 }
   end
