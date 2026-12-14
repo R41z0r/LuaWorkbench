@@ -29,6 +29,10 @@ jobs:
           luacheck --no-color -q .
           python3 scripts/check_lua_upvalues.py .
           python3 scripts/validate_project.py
+      - name: Verify the three-addon package before publishing
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: python3 scripts/validate_archive.py --build "$RELEASE_TAG" "$RUNNER_TEMP/LuaWorkbench.zip"
       - name: Check publisher configuration
         env:
           CF_API_KEY: ${{ secrets.CURSE_API_TOKEN }}

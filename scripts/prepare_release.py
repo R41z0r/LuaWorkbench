@@ -8,10 +8,10 @@ NAME = '!!!LuaWorkbench'
 TAG = re.compile(r'\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\d+)?\Z')
 
 
-def prepare(root, tag, output):
+def release_notes(root, tag):
     if not TAG.fullmatch(tag):
         raise ValueError('Use major.minor.patch, optionally followed by -alphaN, -betaN or -rcN')
-    root, output = Path(root), Path(output)
+    root = Path(root)
     source = (root / 'CHANGELOG.md').read_text()
     headings = list(re.finditer(r'^## \[([^\]]+)\][^\n]*$', source, re.M))
     matches = [(i, h) for i, h in enumerate(headings) if h[1] == tag]
@@ -22,6 +22,12 @@ def prepare(root, tag, output):
     notes = re.sub(r'<!--.*?-->', '', source[heading.start():end], flags=re.S).strip() + '\n'
     if not re.search(r'^\s*[-*]\s+\S', notes, re.M):
         raise ValueError('Empty tag section in CHANGELOG.md')
+    return notes
+
+
+def prepare(root, tag, output):
+    root, output = Path(root), Path(output)
+    notes = release_notes(root, tag)
     output.mkdir(parents=True, exist_ok=True)
     (output / 'github.md').write_text(notes)
     (root / 'PACKAGE_CHANGELOG.md').write_text(notes)

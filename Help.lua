@@ -172,13 +172,15 @@ function W:ShowHelp()
  section = 4
  text(L.sessionErrors, 15)
  text(L.errorHistoryHelp, 12)
- text(L.addonErrors, 15)
- text(L.addonErrorHelp, 12)
- text(L.minimapErrors, 12)
- text('taintLog (/le taint)', 15)
- text(L.taintHelp, 12)
- text(L.blockMonitor .. ' (/le blocks)', 15)
- text(L.blockHelp, 12)
+ if addon.Diagnostics.display then
+  text(L.addonErrors, 15)
+  text(_G.LuaWorkbenchCapture and L.addonErrorNativeHelp or L.addonErrorHelp, 12)
+  text(L.minimapErrors, 12)
+  text('taintLog (/le taint)', 15)
+  text(L.taintHelp, 12)
+  text(L.blockMonitor .. ' (/le blocks)', 15)
+  text(L.blockHelp, 12)
+ end
  text(L.minimizedOutputHelp, 12)
  local function layout()
   local width, y = math.max(200, scroll:GetWidth()), 0

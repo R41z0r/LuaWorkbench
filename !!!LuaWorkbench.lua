@@ -7,8 +7,13 @@ _G.LuaWorkbench = Workspace
 
 function Workspace:Initialize()
  if self.db then return end
- local db = _G.LuaWorkbenchDB or {}
- _G.LuaWorkbenchDB = db
+ local db = _G.LuaWorkbenchDB
+ if db == nil then db = {}; _G.LuaWorkbenchDB = db end
+ if type(db) == 'table' and db.options ~= nil and type(db.options) ~= 'table' then
+  db.invalidOptions, db.options = db.options, { addonErrorMode = 'off', saveErrorSessions = false }
+ elseif type(db) ~= 'table' then
+  db = { options = { addonErrorMode = 'off', saveErrorSessions = false } }
+ end
  db.snippets, db.drafts = db.snippets or {}, db.drafts or {}
  db.folders, db.folderBySnippet = db.folders or {}, db.folderBySnippet or {}
  db.options = db.options or {}
@@ -745,34 +750,17 @@ function Workspace:Minimize()
 end
 
 function Workspace:UpdateMinimap()
- local icons = LibStub('LibDBIcon-1.0')
- if not icons:IsRegistered('LuaWorkbench') then
-  self.broker = LibStub('LibDataBroker-1.1'):NewDataObject('LuaWorkbench', {
-   type = 'launcher',
-   label = 'LuaWorkbench',
-   icon = 'Interface\\AddOns\\!!!LuaWorkbench\\Assets\\Icon.tga',
-   OnClick = function(_, button)
-    if button == 'RightButton' then addon.Diagnostics:ShowErrors(nil, true)
-    else self:Show() end
-   end,
-   OnTooltipShow = function(tooltip)
-    tooltip:AddLine('LuaWorkbench', 0.85, 0.9, 1)
-    tooltip:AddLine(L.minimapHint, 1, 1, 1, true)
-    tooltip:AddLine(L.minimapErrors, 1, 1, 1, true)
-    local count = addon.Diagnostics:ErrorCount()
-    if count > 0 then tooltip:AddDoubleLine(L.sessionErrors, tostring(count), 1, 0.6, 0.4, 1, 0.6, 0.4) end
-   end,
-  })
-  icons:Register('LuaWorkbench', self.broker, self.db.minimap)
- end
- if self.db.minimap.hide then icons:Hide('LuaWorkbench') else icons:Show('LuaWorkbench') end
- if icons.GetMinimapButton then addon.Diagnostics:AttachErrorIndicator(icons:GetMinimapButton('LuaWorkbench')) end
+ if not addon.Launcher then return end
+ addon.Launcher:Register('editor', self.db.minimap, {
+  open = function() self:Show() end,
+  options = function() addon.Diagnostics:ShowErrors(nil, true) end,
+  count = function() return addon.Diagnostics:ErrorCount() end,
+ })
 end
 
 function Workspace:ToggleMinimap()
  self:Initialize()
- self.db.minimap.hide = not self.db.minimap.hide
- self:UpdateMinimap()
+ if addon.Launcher then addon.Launcher:Toggle() end
 end
 
 function Workspace:AnchorRename()

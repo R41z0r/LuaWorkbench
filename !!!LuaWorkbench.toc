@@ -27,6 +27,7 @@
 ## X-License: MIT
 ## Author: LuaWorkbench contributors
 ## Version: @project-version@
+## OptionalDeps: !!!LuaWorkbench_Capture, !!!LuaWorkbench_Diagnostics
 ## SavedVariables: LuaWorkbenchDB
 ## X-Wago-ID: EGPaBWN1
 ## X-Curse-Project-ID: 1736834
@@ -37,21 +38,25 @@ libs\CallbackHandler-1.0\CallbackHandler-1.0.lua
 libs\LibDataBroker-1.1\LibDataBroker-1.1.lua
 libs\LibDBIcon-1.0\LibDBIcon-1.0.lua
 Localization.lua
+Launcher.lua
 BufferedPaste.lua
 LuaEditor.lua
 Analysis.lua
 LuaConsole.lua
+ReportText.lua
+Format.lua
 UI.lua
 Countdown.lua
 Search.lua
 !!!LuaWorkbench.lua
+Menu.lua
 Organization.lua
 Snippets.lua
 Options.lua
 Help.lua
 Helpers.lua
 Automation.lua
-Diagnostics.lua
+EditorErrors.lua
 Navigation.lua
 OutputWindow.lua
 DebugProbe.lua

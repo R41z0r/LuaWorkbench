@@ -21,4 +21,5 @@ jobs:
           luacheck --no-color -q .
           python3 scripts/check_lua_upvalues.py .
           python3 scripts/validate_project.py
+          python3 scripts/validate_archive.py --build dev-ci .release/LuaWorkbench-dev-ci.zip
           git diff --check

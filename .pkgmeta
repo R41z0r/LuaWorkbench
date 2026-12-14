@@ -9,6 +9,10 @@ tools-used:
   - libdatabroker-1-1
   - libdbicon-1-0
 ignore:
+  # Only the editor supplies publisher metadata. The archive builder reads
+  # all three manifests from the checkout at the packager upload boundary.
+  - '!!!LuaWorkbench_Capture.toc'
+  - '!!!LuaWorkbench_Diagnostics.toc'
   - AGENTS.md
   - .git
   - .github

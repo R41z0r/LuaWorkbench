@@ -1,0 +1,35 @@
+## Interface: 16001, 20506, 120100, 120105, 120107, 120200
+## Title: !!!LuaWorkbench_Capture
+## Notes: Collects WoW errors without a viewer.
+## Notes-deDE: Sammelt WoW-Fehler ohne Anzeige.
+## Notes-esES: Recopila errores de WoW sin visor.
+## Notes-esMX: Recopila errores de WoW sin visor.
+## Notes-frFR: Collecte les erreurs de WoW sans interface.
+## Notes-itIT: Raccoglie gli errori di WoW senza visualizzatore.
+## Notes-koKR: 뷰어 없이 WoW 오류를 수집합니다.
+## Notes-ptBR: Coleta erros do WoW sem visualizador.
+## Notes-ruRU: Собирает ошибки WoW без окна просмотра.
+## Notes-zhCN: 无需查看器即可收集魔兽世界错误。
+## Notes-zhTW: 無需檢視器即可收集魔獸世界錯誤。
+## Category: Development Tools
+## Category-deDE: Entwicklungstools
+## Category-esES: Herramientas de Desarrollo
+## Category-esMX: Herramientas de Desarrollo
+## Category-frFR: Outils de Développement
+## Category-itIT: Strumenti di sviluppo
+## Category-koKR: 개발 도구
+## Category-ptBR: Ferramentas de Desenvolvimento
+## Category-ruRU: Инструменты разработки
+## Category-zhCN: 开发工具
+## Category-zhTW: 開發工具
+## X-Category: Development Tools
+## IconTexture: Interface\AddOns\!!!LuaWorkbench_Capture\Assets\Icon.tga
+## X-License: MIT
+## Author: LuaWorkbench contributors
+## Version: @project-version@
+## SavedVariables: LuaWorkbenchCaptureDB
+## LoadSavedVariablesFirst: 1
+
+NativeErrors.lua
+ReportText.lua
+CaptureLocale.lua

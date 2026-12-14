@@ -1,9 +1,37 @@
 local _, addon = ...
 local W, UI, L, Console = addon.Workspace, addon.UI, addon.L, addon.Query.Console
-local D = { blockEvents = {}, errors = {}, addonErrors = {}, previewLines = {}, previewCount = 0 }
+local D = { blockEvents = {}, errors = {}, addonErrors = {}, addonTab = true }
 addon.Diagnostics = D
 
 local bugGrabbedEvent = 'BugGrabber.BugGrabbed'
+local types = { 'LUA', 'RUNTIME', 'XML', 'TOC', 'UNKNOWN' }
+local typeColors = { LUA = '79c7ff', RUNTIME = 'ffab57', XML = 'cc9aff', TOC = 'f7db62', UNKNOWN = 'acb5c5' }
+
+-- Older Capture archives and BugGrabber reports only carry a text prefix.
+local function reportType(entry)
+ if _G.issecretvalue and _G.issecretvalue(entry.errorType) then return 'UNKNOWN' end
+ if typeColors[entry.errorType] then return entry.errorType end
+ local tag = Console:FormatStack(entry.message):match('^([A-Z_]+):')
+ if tag then tag = tag:gsub('_ERROR$', '') end
+ return typeColors[tag] and tag or 'UNKNOWN'
+end
+
+local function typeLabel(kind)
+ return kind == 'UNKNOWN' and L.addonErrorUnknown or kind
+end
+
+-- A broken view must release Blizzard's window even if the failure occurs
+-- in a later timer, scroll handler or formatter, after a successful login.
+local function guarded(callback)
+ return function(...)
+  local ok, result = pcall(callback, ...)
+  if ok then return result end
+  if not D.failed then
+   D.failed = true
+   UI:Warn(L.diagnosticsFailure)
+  end
+ end
+end
 
 function D:AvailableGrabber()
  local grabber, registry = _G.BugGrabber, _G.EventRegistry
@@ -34,6 +62,7 @@ function D:BeginErrorSession(grabber)
  self.sessionSaved = nil
  self.sessionStart = _G.time and _G.time() or nil
  self.counterBase = setmetatable({}, { __mode = 'k' })
+ if grabber == addon.NativeErrors then return end
  local early
  for _, entry in ipairs(grabber:GetDB() or {}) do
   if type(entry) == 'table' and not entry.source then
@@ -59,7 +88,10 @@ function D:BeginErrorSession(grabber)
 end
 
 function D:SaveErrorSession()
- if not self.grabber or W.db.options.saveErrorSessions == false or self.sessionSaved then return end
+ if W.temporary then return end
+ if not W.db.migrated and W.db.options.saveErrorSessions == nil then return end
+ -- Capture owns native sessions until Diagnostics acknowledges their import.
+ if not self.grabber or self.grabber == addon.NativeErrors or W.db.options.saveErrorSessions == false or self.sessionSaved then return end
  local entries = {}
  local version, build = _G.GetBuildInfo()
  local db, id = self.grabber:GetDB(), self.grabber:GetSessionId()
@@ -70,7 +102,8 @@ function D:SaveErrorSession()
     message = Console:FormatStack(entry.message),
     stack = entry.stack and Console:FormatStack(entry.stack),
     locals = entry.locals and Console:FormatStack(entry.locals),
-    time = entry.time, counter = sessionCount(entry), total = tonumber(entry.counter), session = id,
+    time = entry.time, firstTime = entry.firstTime, counter = sessionCount(entry), session = id,
+    total = tonumber(entry.counter), errorType = reportType(entry),
    }
   end
  end
@@ -90,6 +123,7 @@ end
 
 function D:SelectErrorSession(scope)
  self.errorScope, self.addonFilter, self.selected = scope, nil, nil
+ if not self.grabber and #history() == 0 then return self:SelectErrorTab(not self.editorReady) end
  self.panel.errorList:SetVerticalScroll(0)
  self:RefreshErrors()
 end
@@ -104,7 +138,7 @@ function D:OpenSessionFilter(button)
  end
  local saved, total = history(), #self.addonErrors
  for _, session in ipairs(saved) do total = total + #session.entries end
- choice(nil, sessionName(nil), #self.addonErrors)
+ if self.grabber then choice(nil, sessionName(nil), #self.addonErrors) end
  choice('all', sessionName('all'), total)
  for index, session in ipairs(saved) do
   local prefix = index == 1 and (L.addonErrorSessionPrevious .. '  ·  ') or ''
@@ -160,6 +194,14 @@ function D:UpdateErrorIndicator()
  if flash and not self.errorPulse:IsPlaying() then self.errorPulse:Play() end
 end
 
+-- The collector keeps one entry per stack, so a repeat can be newer than
+-- the last insertion even before this display subscribes.
+local function latestNativeID(grabber)
+ if grabber and grabber == addon.NativeErrors and grabber.GetLatestErrorID then
+  return grabber:GetLatestErrorID()
+ end
+end
+
 function D:RefreshAddonErrors()
  local grabber = self.grabber
  local errors = {}
@@ -174,7 +216,7 @@ function D:RefreshAddonErrors()
   if not self.errorScope then self.addonFilter = nil end
   self.unreadAddonError, self.latestAddonError = nil, nil
  elseif #self.addonErrors == 0 and not self.latestAddonError then
-  self.unreadAddonError = tostring(errors[1])
+  self.unreadAddonError = latestNativeID(grabber) or tostring(errors[1])
  end
  self.addonErrors = errors
  self:UpdateErrorIndicator()
@@ -221,55 +263,97 @@ function D:OnAddonError(errorID)
  self.pendingAddonError = errorID
  if self.addonRefreshPending then return end
  self.addonRefreshPending = true
- C_Timer.After(0.2, function()
+ C_Timer.After(0.2, guarded(function()
   self.addonRefreshPending = nil
   local pending = self.pendingAddonError
   self.pendingAddonError = nil
   if not self.grabber or not pending then return end
   self:RefreshAddonErrors()
-  self:NotifyAddonError(pending)
- end)
+  if not self.failed then self:NotifyAddonError(pending) end
+ end))
+end
+
+local function hideIfResponsible(frame)
+ if D.failed or not D.displayReady or not D.grabber or not D:WantsAddonErrors(W.db.options) then return end
+ if D.grabber == addon.NativeErrors then
+  if not D.grabber:IsReady() then return end
+ elseif D.grabber ~= D:AvailableGrabber() then
+  return
+ end
+ frame:Hide()
 end
 
 local function suppressBlizzardErrors(self)
  local frame = _G.ScriptErrorsFrame
- if not frame or self.grabber ~= _G.BugGrabber then return end
+ if not frame or not self.grabber or self.failed or not self.displayReady then return end
  if self.hookedErrorFrame ~= frame then
-  -- HookScript persists when the user changes error displays.
-  frame:HookScript('OnShow', function(shown)
-   if self.grabber and self.grabber == _G.BugGrabber then shown:Hide() end
-  end)
+  frame:HookScript('OnShow', guarded(hideIfResponsible))
   self.hookedErrorFrame = frame
  end
- if frame:IsShown() then frame:Hide() end
+ if frame:IsShown() then hideIfResponsible(frame) end
+end
+
+function D:WantsAddonErrors(options)
+ local mode = options and options.addonErrorMode
+ if mode == 'on' or mode == 'off' then return mode == 'on' end
+ local isLoaded = _G.C_AddOns and _G.C_AddOns.IsAddOnLoaded or _G.IsAddOnLoaded
+ return not (isLoaded and isLoaded('BugSack'))
 end
 
 function D:UpdateAddonErrorSource()
- local mode = W.db.options.addonErrorMode
- local isLoaded = _G.C_AddOns and _G.C_AddOns.IsAddOnLoaded or _G.IsAddOnLoaded
- local bugSackLoaded = isLoaded and isLoaded('BugSack')
- local grabber
- if mode == 'on' or (mode ~= 'off' and not bugSackLoaded) then grabber = self:AvailableGrabber() end
- if self.grabber == grabber then return end
- local registry = _G.EventRegistry
- if self.grabber then registry:UnregisterCallback(bugGrabbedEvent, self) end
+ local native, grabber = addon.NativeErrors
+ if native and self.subscribed ~= native then
+  native:Subscribe('LuaWorkbenchDiagnostics', guarded(function(errorID)
+   if not errorID then
+    addon.SyncCapture()
+    self:UpdateAddonErrorSource()
+   elseif self.grabber == native then
+    self:OnAddonError(errorID)
+   end
+  end))
+  self.subscribed = native
+ end
+ if not self.awaitingEditor and self:WantsAddonErrors(W.db.options) then
+  grabber = native and native:IsReady() and native or self:AvailableGrabber()
+ end
+ if self.grabber == grabber then
+  suppressBlizzardErrors(self)
+  return
+ end
+ self.displayReady = false
+ if self.registry then
+  self.registry:UnregisterCallback(bugGrabbedEvent, self)
+  self.registry = nil
+ end
+ self:CancelDeferredError()
  self.grabber = grabber
- self.pendingAddonError, self.latestAddonError = nil, nil
+ self.pendingAddonError, self.latestAddonError, self.unreadAddonError = nil, nil, nil
+ self.addonErrors, self.errorScope, self.addonFilter, self.typeFilter = {}, nil, nil, nil
  if grabber then
   self:BeginErrorSession(grabber)
-  suppressBlizzardErrors(self)
-  registry:RegisterCallback(bugGrabbedEvent, function(owner, errorID) owner:OnAddonError(errorID) end, self)
-  -- BugGrabber suppresses its fallback chat links for the rest of this UI session.
-  registry:TriggerEvent('BugGrabber.DisplayRegistered')
- else
-  self:CancelDeferredError()
-  self.addonTab, self.errorScope, self.addonFilter = nil, nil, nil
+ elseif #history() > 0 then
+  self.errorScope = 'all'
+ elseif self.editorReady then
+  self.addonTab = false
  end
  self:RefreshAddonErrors()
+ -- Exercise the real panel (including any early reports) before claiming
+ -- display ownership. A hidden panel must not acknowledge unread errors.
+ if grabber and not self.panel then self:BuildErrors() end
  if self.panel then
   self:LayoutErrorTabs()
   self:RefreshErrors()
  end
+ if not grabber or self.failed then return end
+ if grabber ~= native then
+  self.registry = _G.EventRegistry
+  self.registry:RegisterCallback(bugGrabbedEvent, guarded(function(owner, errorID)
+   if owner.grabber == grabber then owner:OnAddonError(errorID) end
+  end), self)
+  self.registry:TriggerEvent('BugGrabber.DisplayRegistered')
+ end
+ self.displayReady = true
+ suppressBlizzardErrors(self)
 end
 
 -- Only WoW writes the file. The live view contains the two public action events.
@@ -360,10 +444,10 @@ function D:RecordBlock(event, source, action)
  end
  if self.blockTab and self.panel:IsVisible() and not self.blockPending then
   self.blockPending = true
-  C_Timer.After(0, function()
+  C_Timer.After(0, guarded(function()
    self.blockPending = nil
    if self.blockTab and self.panel:IsVisible() then self:RefreshErrors() end
-  end)
+  end))
  end
 end
 
@@ -375,7 +459,7 @@ function D:InitializeAddonErrors()
  events:RegisterEvent('PLAYER_LOGIN')
  events:RegisterEvent('PLAYER_LOGOUT')
  events:RegisterEvent('CVAR_UPDATE')
- events:SetScript('OnEvent', function(_, event, name, value)
+ events:SetScript('OnEvent', guarded(function(_, event, name, value)
   if event == 'CVAR_UPDATE' then
    if name and name:lower() == 'taintlog' then self:RefreshTaint() end
   elseif event == 'ADDON_ACTION_BLOCKED' or event == 'ADDON_ACTION_FORBIDDEN' then
@@ -387,81 +471,90 @@ function D:InitializeAddonErrors()
    self:CancelDeferredError()
    if self.grabber and pending and self.grabber:GetErrorByID(pending) then self:OpenAddonError(pending) end
   elseif event == 'PLAYER_LOGIN' then
+   self.awaitingEditor = nil
    events:UnregisterEvent(event)
    self:RefreshTaint()
    self:UpdateAddonErrorSource()
    -- Errors may have been collected before our callback was registered.
    -- Wait for BugSack's load state to settle before alerting the player.
    if self.grabber and not self.latestAddonError and self.unreadAddonError and self.addonErrors[1] then
-    self:OnAddonError(tostring(self.addonErrors[1]))
+    self:OnAddonError(self.unreadAddonError)
    end
-  elseif name == '!BugGrabber' or name == 'BugSack' then
+  elseif name == '!BugGrabber' or name == 'BugSack' or name == 'Blizzard_ScriptErrorsFrame' then
    self:UpdateAddonErrorSource()
   end
- end)
+ end))
  self:RefreshTaint()
  self:UpdateAddonErrorSource()
+ return not self.failed
 end
 
-function D:Record(message, stack, id, name, event)
- message = Console:Format(message)
- local entry
- for index, item in ipairs(self.errors) do
-  if item.id == id and item.event == event and item.message == message then
-   entry = table.remove(self.errors, index); break
-  end
+function D:ScriptChanged()
+ if not self.panel then return end
+ if self.editorReady and not self.tabs[1]:IsShown() then
+  if not self.grabber and #history() == 0 then self:SelectErrorTab(false) else self:LayoutErrorTabs() end
  end
- entry = entry or { id = id, name = name or L.newSnippet, event = event, message = message, count = 0 }
- entry.name = name or L.newSnippet
- entry.count = entry.count + 1
- entry.time = _G.date and _G.date('%H:%M:%S') or ''
- entry.stack = stack and Console:FormatStack(stack) or nil
- table.insert(self.errors, 1, entry)
- if #self.errors > 100 then table.remove(self.errors) end
- self.nextOutputError = true
- self:UpdateBadge()
- if self.panel and self.panel:IsShown() and not self.addonTab and not self.refreshPending then
+ if self.panel:IsVisible() and not self.addonTab and not self.blockTab and not self.refreshPending then
   self.refreshPending = true
-  C_Timer.After(0.2, function()
+  C_Timer.After(0.2, guarded(function()
    self.refreshPending = nil
-   if self.panel:IsShown() and not self.addonTab then self:RefreshErrors() end
-  end)
+   if self.panel:IsVisible() and not self.addonTab and not self.blockTab then self:RefreshErrors() end
+  end))
  end
+end
+
+function D:BindTaintButton(button)
+ self.taintButton = button
+ self:SyncBlockMonitor()
+ self:RefreshTaint()
 end
 
 StaticPopupDialogs.LUAWORKBENCH_CLEAR_HISTORY = {
- text = L.addonErrorClearConfirm,
+ text = '%s',
  button1 = _G.ACCEPT, button2 = _G.CANCEL,
  OnAccept = function(_, scope)
-  if not D.grabber or not D.addonTab or scope ~= D.errorScope then return end
+  if not D.addonTab or scope ~= D.errorScope then return end
   if scope == 'all' then
    W.db.addonErrorHistory = nil
    D.errorScope = nil
-   D:ClearAddonErrors()
+   if D.grabber then D:ClearAddonErrors() else D:SelectErrorSession(nil) end
   else
    for index, session in ipairs(history()) do
     if session == scope then table.remove(history(), index); break end
    end
-   D:SelectErrorSession(nil)
+   D:SelectErrorSession((not D.grabber and #history() > 0) and 'all' or nil)
   end
  end,
  timeout = 0, whileDead = true, hideOnEscape = true, preferredIndex = 3,
 }
 
+function D:AddonClearHint(scope)
+ if not self.grabber or self.grabber == addon.NativeErrors then
+  return L.addonErrorNativeClear:format(sessionName(scope))
+ end
+ return scope and L.addonErrorClearConfirm:format(sessionName(scope)) or L.clearAddonErrorsHint
+end
+
 function D:ClearAddonErrors()
- if not self.grabber or not self.addonTab then return end
+ if not self.addonTab then return end
  if self.errorScope then
-  StaticPopup_Show('LUAWORKBENCH_CLEAR_HISTORY', sessionName(self.errorScope), nil, self.errorScope)
+  StaticPopup_Show('LUAWORKBENCH_CLEAR_HISTORY', self:AddonClearHint(self.errorScope), nil, self.errorScope)
   return
  end
+ if not self.grabber then return end
  -- Reset() would also erase previous sessions and received reports.
- local db, session = self.grabber:GetDB(), self.grabber:GetSessionId()
- for i = #(db or {}), 1, -1 do
-  if sessionError(db[i], session) then table.remove(db, i) end
+ if self.grabber == addon.NativeErrors then
+  self.grabber:Clear()
+ else
+  local db, session = self.grabber:GetDB(), self.grabber:GetSessionId()
+  for i = #(db or {}), 1, -1 do
+   if sessionError(db[i], session) then table.remove(db, i) end
+  end
  end
  self:CancelDeferredError()
  self.pendingAddonError, self.latestAddonError, self.unreadAddonError = nil, nil, nil
  self.lastAutoError, self.nextAutoOpen, self.nextErrorSound = nil, nil, nil
+ self.typeFilter = nil
  self.selected = nil
  self:RefreshAddonErrors()
  self.panel.errorSearch:SetText('')
@@ -469,7 +562,8 @@ function D:ClearAddonErrors()
 end
 
 function D:ClearErrors()
- self.errors, self.selected = {}, nil
+ for i = #self.errors, 1, -1 do self.errors[i] = nil end
+ self.selected = nil
  self:UpdateBadge()
  self:RefreshErrors()
 end
@@ -479,106 +573,7 @@ function D:ErrorCount()
 end
 
 function D:UpdateBadge()
- local count = self:ErrorCount()
- local color = count > 0 and { 1, 0.32, 0.18, 1 } or { 0.76, 0.81, 0.9, 1 }
- if self.errorButton then UI:ButtonColor(self.errorButton, color) end
- if self.miniErrorButton then UI:ButtonColor(self.miniErrorButton, color) end
- if self.badge then self.badge:SetText(count > 0 and tostring(count) or '') end
- if self.miniBadge then self.miniBadge:SetText(count > 0 and tostring(count) or '') end
-end
-
-function D:BuildButton(parent, anchor)
- local button = UI:Button(parent, '!', L.sessionErrors, function() self:ShowErrors() end, { 1, 0.5, 0.45, 1 })
- button:SetPoint('RIGHT', anchor, 'LEFT', -10, 0)
- self.errorButton = button
- self.badge = UI:Text(button, '', 9); self.badge:SetPoint('BOTTOMRIGHT', 3, 1)
- self:UpdateBadge()
- return button
-end
-
--- Blizzard tools are loaded only when requested, and external toggles stay observable.
-function D:RefreshDeveloperTools()
- if not self.developerButtons then return end
- for _, name in ipairs({ 'FrameStackTooltip', 'EventTrace' }) do
-  local frame = _G[name]
-  if frame and not self.developerHooks[frame] then
-   self.developerHooks[frame] = true
-   frame:HookScript('OnShow', function() self:RefreshDeveloperTools() end)
-   frame:HookScript('OnHide', function() self:RefreshDeveloperTools() end)
-  end
- end
- local getBool = _G.C_CVar and _G.C_CVar.GetCVarBool or _G.GetCVarBool
- local stack = getBool and getBool('fstack_enabled') or false
- local trace = _G.EventTrace and _G.EventTrace:IsShown() or false
- for key, active in pairs({ frameStack = stack, eventTrace = trace }) do
-  local button = self.developerButtons[key]
-  button.active:SetShown(active)
-  UI:ButtonColor(button, active and { 0.35, 0.9, 0.5, 1 } or { 0.76, 0.81, 0.9, 1 })
- end
-end
-
-function D:ToggleDeveloperTool(kind)
- if kind == 'inspector' then addon.Inspector:Pick(); return end
- if kind == 'tableInspect' then
-  local inspect = _G.SlashCmdList and _G.SlashCmdList.TABLEINSPECT
-  if inspect then inspect('')
-  elseif _G.UIErrorsFrame then _G.UIErrorsFrame:AddMessage(L.developerToolUnavailable, 1, 0.3, 0.3) end
-  return
- end
- -- Loading Event Trace creates a visible frame; toggle from the pre-load state.
- local traceWasShown = kind == 'eventTrace' and _G.EventTrace and _G.EventTrace:IsShown() or false
- local loader = _G.C_AddOns and _G.C_AddOns.LoadAddOn or _G.LoadAddOn
- local loaded = loader and loader(kind == 'frameStack' and 'Blizzard_DebugTools' or 'Blizzard_EventTrace')
- if loaded then
-  if kind == 'frameStack' and _G.FrameStackTooltip_ToggleDefaults then
-   _G.FrameStackTooltip_ToggleDefaults()
-  elseif kind == 'frameStack' and _G.FrameStackTooltip_Toggle then
-   _G.FrameStackTooltip_Toggle()
-  elseif kind == 'eventTrace' and _G.EventTrace then
-   _G.EventTrace:SetShown(not traceWasShown)
-  else
-   loaded = false
-  end
- end
- if not loaded and _G.UIErrorsFrame then _G.UIErrorsFrame:AddMessage(L.developerToolUnavailable, 1, 0.3, 0.3) end
- self:RefreshDeveloperTools()
-end
-
-function D:BuildDeveloperButtons(parent, anchor)
- self.developerButtons, self.developerHooks = {}, {}
- local taint = UI:Button(parent, '', 'taintLog  (/le taint)\n' .. L.taintHelp .. '\n\n' .. L.blockMonitor .. '  (/le blocks)\n' .. L.blockHelp, function() self:OpenTaintMenu(self.taintButton) end)
- self.taintButton = taint
- taint:SetPoint('RIGHT', anchor, 'LEFT', -3, 0)
- taint:SetWidth(58)
- taint.label = UI:Text(taint, '', 11)
- taint.label:SetPoint('CENTER')
- taint.active = UI:Background(taint, { 0.26, 0.19, 0.09, 1 })
- taint.monitor = UI:Background(taint, UI.colors.accent)
- taint.monitor:ClearAllPoints()
- taint.monitor:SetPoint('BOTTOMLEFT', 2, 0); taint.monitor:SetPoint('BOTTOMRIGHT', -2, 0); taint.monitor:SetHeight(2)
- taint.monitor:SetShown(self.blockEnabled == true)
- taint:HookScript('OnHide', function() if taint.contextMenu then taint.contextMenu:Hide() end end)
- taint:HookScript('OnShow', function() self:RefreshTaint() end)
- self:RefreshTaint()
- anchor = taint
- for _, kind in ipairs({ 'inspector', 'tableInspect', 'eventTrace', 'frameStack' }) do
-  local button = UI:Button(parent, kind, L[kind .. 'Tool'], function() self:ToggleDeveloperTool(kind) end)
-  button:SetPoint('RIGHT', anchor, 'LEFT', -3, 0)
-  button.active = UI:Background(button, { 0.08, 0.25, 0.14, 1 })
-  button.active:Hide()
-  self.developerButtons[kind], anchor = button, button
- end
- local events = CreateFrame('Frame')
- events:RegisterEvent('CVAR_UPDATE')
- events:RegisterEvent('ADDON_LOADED')
- events:SetScript('OnEvent', function(_, event, name)
-  if (event == 'CVAR_UPDATE' and name == 'fstack_enabled') or
-   (event == 'ADDON_LOADED' and (name == 'Blizzard_DebugTools' or name == 'Blizzard_EventTrace')) then
-   self:RefreshDeveloperTools()
-  end
- end)
- parent:HookScript('OnShow', function() self:RefreshDeveloperTools() end)
- self:RefreshDeveloperTools()
+ if addon.UpdateEditorBadge then pcall(addon.UpdateEditorBadge) end
 end
 
 -- Use the first identifiable addon frame, not every library in the trace.
@@ -623,21 +618,62 @@ local function tint(color, text)
  return '|cff' .. color .. text .. '|r'
 end
 
-local function traceLine(line, message)
- if #line > 4096 then return line end
- local path, number, rest = line:match('^(.-%.lua%]?:)(%d+)(.*)$')
- if not path then path, number, rest = line:match('^(.-%]:)(%d+)(.*)$') end
- local prefix = ''
- if path then
-  local builtin = path:find('Blizzard_', 1, true)
-  prefix = tint(builtin and '99a5b6' or 'f2ca75', path) .. tint('82dc99', number)
+function D:OpenTypeFilter(button)
+ local candidates, counts = self.typeCandidates or {}, {}
+ for _, entry in ipairs(candidates) do
+  local kind = reportType(entry)
+  counts[kind] = (counts[kind] or 0) + 1
  end
- local color = message and 'ff938f' or (line:find('[C]', 1, true) or line:find('Blizzard_', 1, true)) and '99a5b6' or 'cad6ea'
- local text = (rest or line):gsub("(['\"`])(.-)%1", function(q, value)
-  return '|r' .. tint('79c7ff', q .. value .. q) .. '|cff' .. color
- end)
- return prefix .. tint(color, text)
+ local entries = {}
+ local function choice(kind, name, count, selected)
+  entries[#entries + 1] = {
+   text = name .. '  (' .. count .. ')', selected = selected, color = typeColors[kind],
+   action = function()
+    if kind then
+     local filter = self.typeFilter or {}
+     if filter[kind] then filter[kind] = nil else filter[kind] = true end
+     self.typeFilter = next(filter) and filter or nil
+    else
+     self.typeFilter = nil
+    end
+    self.panel.errorList:SetVerticalScroll(0)
+    self:RefreshErrors()
+    if kind then self:OpenTypeFilter(button) end
+   end,
+  }
+ end
+ choice(nil, L.addonErrorTypes, #candidates, not self.typeFilter)
+ for _, kind in ipairs(types) do
+  choice(kind, typeLabel(kind), counts[kind] or 0, self.typeFilter and self.typeFilter[kind])
+ end
+ W:OpenMenu(button, entries, button)
 end
+
+function D:FilterTypes(entries)
+ self.typeCandidates = entries
+ local button, caption, short = self.panel.typeFilter, L.addonErrorTypes
+ if self.typeFilter then
+  local names, matching = {}, {}
+  for _, kind in ipairs(types) do
+   if self.typeFilter[kind] then names[#names + 1] = typeLabel(kind) end
+  end
+  caption = table.concat(names, ', ')
+  if #names > 2 then short = names[1] .. ' +' .. (#names - 1) end
+  for _, entry in ipairs(entries) do
+   if self.typeFilter[reportType(entry)] then matching[#matching + 1] = entry end
+  end
+  entries = matching
+ end
+ if caption ~= self.typeCaption then
+  self.typeCaption = caption
+  button.label:SetText(short or caption)
+  UI:Tooltip(button, caption)
+ end
+ if button.contextMenu and button.contextMenu:IsVisible() then self:OpenTypeFilter(button) end
+ return entries
+end
+
+local traceLine = addon.TraceLine
 
 local function localLine(line)
  if #line > 4096 then return line end
@@ -657,11 +693,11 @@ end
 
 function D:LayoutErrorTabs()
  local panel = self.panel
- local available = self.grabber ~= nil
- local width = (panel:GetWidth() - 32) / (available and 3 or 2)
+ local available = not self.editorReady or self.grabber ~= nil or #history() > 0
+ local width = (panel:GetWidth() - 32) / (self.editorReady and available and 3 or 2)
  local pos = 0
  for index, tab in ipairs(self.tabs) do
-  local visible = index ~= 2 or available
+  local visible = (index ~= 1 or self.editorReady == true) and (index ~= 2 or available)
   tab:SetShown(visible)
   tab.active:SetShown(index == (self.blockTab and 3 or self.addonTab and 2 or 1))
   if visible then
@@ -673,10 +709,11 @@ function D:LayoutErrorTabs()
  panel.taintLevel:SetShown(self.blockTab == true)
  panel.blockToggle:SetShown(self.blockTab == true)
  panel.clearBlocks:SetShown(self.blockTab == true)
- panel.clearAddonErrors:SetShown(self.addonTab == true)
+ panel.clearAddonErrors:SetShown(self.addonTab == true and (self.grabber ~= nil or #history() > 0))
  panel.clearErrors:SetShown(not self.addonTab and not self.blockTab)
  panel.sessionFilter:SetShown(self.addonTab == true)
  panel.addonFilter:SetShown(self.addonTab == true)
+ panel.typeFilter:SetShown(self.addonTab == true)
  panel.errorSearch:SetShown(self.addonTab == true)
  local listTop = (self.addonTab or self.blockTab) and -98 or -66
  panel.errorList:ClearAllPoints()
@@ -689,7 +726,8 @@ end
 
 function D:SelectErrorTab(addonTab, entry)
  self.blockTab = addonTab == 'blocks'
- self.addonTab = not self.blockTab and addonTab and self.grabber ~= nil
+ self.addonTab = not self.blockTab and (not self.editorReady or addonTab == true)
+ if self.addonTab and not self.grabber and #history() > 0 and not self.errorScope then self.errorScope = 'all' end
  if self.blockTab then self:RefreshTaint() end
  self.selected = entry
  self.panel.errorList:SetVerticalScroll(0)
@@ -720,6 +758,11 @@ function D:DrawErrorRows()
   local prefix = ''
   if addonTab then
    local headline = Console:FormatStack(entry.message):match('^[^\r\n]*')
+   local kind = reportType(entry)
+   if kind ~= 'UNKNOWN' then
+    local stripped, changed = headline:gsub('^' .. kind .. '_ERROR:%s*', '', 1)
+    headline = changed > 0 and stripped or headline:gsub('^' .. kind .. ':%s*', '', 1)
+   end
    local name = errorAddon(entry)
    if name ~= '' then
     prefix = UI:AddonIcon(name) .. tint('f2ca75', (name:gsub('|', '||'))) .. '  '
@@ -728,7 +771,7 @@ function D:DrawErrorRows()
    end
    local archived = owners and owners[entry]
    local stamp = type(entry.time) == 'number' and _G.date(self.errorScope == 'all' and '%Y-%m-%d %H:%M:%S' or '%H:%M:%S', entry.time) or ''
-   prefix = tint(archived and '929fae' or 'b9d6f5', stamp) .. '  ' .. prefix
+   prefix = tint(archived and '929fae' or 'b9d6f5', stamp) .. '  ' .. tint(typeColors[kind], typeLabel(kind)) .. '  ' .. prefix
    label = ('×%s  %s'):format(sessionCount(entry), headline)
   elseif entry.event == 'ADDON_ACTION_BLOCKED' or entry.event == 'ADDON_ACTION_FORBIDDEN' then
    label = entry.time .. '  ' .. entry.name .. '  ×' .. entry.count .. '  ' .. entry.message
@@ -736,7 +779,7 @@ function D:DrawErrorRows()
    label = entry.time .. '  ' .. entry.name .. '  [' .. (entry.event or L.manualRun) .. ']  ×' .. entry.count
   end
   row.label:SetAlpha(self.errorScope == 'all' and owners and owners[entry] and 0.75 or 1)
-  row.label:SetText(prefix .. label:gsub('|', '||'))
+  row.label:SetText(addon.ReportText(prefix .. label:gsub('|', '||')))
   row:SetPoint('TOPLEFT', 0, -(index - 1) * 26); row:SetPoint('TOPRIGHT', 0, -(index - 1) * 26)
   row.background:SetColorTexture(unpack(self.selected == entry and { 0.12, 0.24, 0.38, 1 } or UI.colors.panel))
   row:Show()
@@ -757,7 +800,11 @@ function D:RefreshErrors()
   if self.panel.sessionFilter.label:GetText() ~= sessionLabel then
    self.panel.sessionFilter.label:SetText(sessionLabel)
    UI:Tooltip(self.panel.sessionFilter, sessionLabel)
-   UI:Tooltip(self.panel.clearAddonErrors, scope and L.addonErrorClearConfirm:format(sessionLabel) or L.clearAddonErrorsHint)
+  end
+  local hint = self:AddonClearHint(scope)
+  if self.clearHint ~= hint then
+   self.clearHint = hint
+   UI:Tooltip(self.panel.clearAddonErrors, hint)
   end
   local query = self.panel.errorSearch:GetText():lower()
   local filter = self.panel.addonFilter
@@ -782,6 +829,7 @@ function D:RefreshErrors()
    end
   end
  end
+ if addonTab then errors = self:FilterTypes(errors) end
  local previous = self.displayedEntry
  local found = false
  for _, entry in ipairs(errors) do if entry == self.selected then found = true; break end end
@@ -799,6 +847,7 @@ function D:RefreshErrors()
   local version, build = _G.GetBuildInfo()
   local archived = owners and owners[entry]
   if archived then version, build = archived.version, archived.build end
+  if entry.firstTime and entry.firstTime ~= entry.time then when = _G.date('%Y-%m-%d %H:%M:%S', entry.firstTime) .. ' – ' .. when end
   header = ('WoW %s (%s)  %s  ×%s'):format(version, build, when, sessionCount(entry))
   if archived then header = header .. '  ·  ' .. L.addonErrorSessionStart:format(sessionName(archived)) end
   message = Console:FormatStack(entry.message)
@@ -808,7 +857,9 @@ function D:RefreshErrors()
   header = entry.name .. '\n' .. entry.time .. '  [' .. (entry.event or L.manualRun) .. ']  ×' .. entry.count
   message, stack = entry.message, entry.stack
  end
- local empty = not entry and (self.blockTab and L.blockHelp or addonTab and L.noAddonErrors or L.noSessionErrors)
+ local empty = not entry and (self.blockTab and L.blockHelp or addonTab and
+  (not self.grabber and #history() == 0 and
+   (addon.NativeErrors and '/lwerrors status' or not self:AvailableGrabber() and L.addonErrorUnavailable) or L.noAddonErrors) or L.noSessionErrors)
  local last = self.lastReport
  if not last or last.header ~= header or last.message ~= message or last.stack ~= stack
   or last.variables ~= variables or last.empty ~= empty then
@@ -818,7 +869,7 @@ function D:RefreshErrors()
    header, message = header:gsub('|', '||'), message:gsub('|', '||')
    stack = stack and stack:gsub('|', '||')
    variables = variables and variables:gsub('|', '||')
-   self.detail:SetText(colorReport(header, message, stack, variables))
+   self.detail:SetText(addon.ReportText(colorReport(header, message, stack, variables)))
   else
    self.detail:SetText(empty)
   end
@@ -832,11 +883,11 @@ function D:RefreshErrors()
 end
 
 function D:ShowErrors(errorID, latest, blocks)
- if not blocks and not latest and not errorID and self.panel and self.panel:IsVisible() then self.panel:Hide(); return end
+ if not blocks and not latest and not errorID and self.panel and self.panel:IsVisible() then self.panel:Hide(); return true end
  W:Initialize()
  if not self.panel then self:BuildErrors() end
  if not self.panel:IsVisible() or latest or errorID then
-  self.errorScope, self.addonFilter = nil, nil
+  self.errorScope, self.addonFilter, self.typeFilter = nil, nil, nil
   self.panel.errorList:SetVerticalScroll(0)
  end
  self:RefreshAddonErrors()
@@ -845,16 +896,16 @@ function D:ShowErrors(errorID, latest, blocks)
  self:RefreshTaint()
  if blocks then
   self:SelectErrorTab('blocks')
- elseif latest or errorID or (#self.errors == 0 and (#self.addonErrors > 0 or #history() > 0)) then
-  local id = errorID or self.latestAddonError
+ elseif not self.editorReady or ((self.grabber or #history() > 0) and (latest or errorID or (latest ~= false and #self.errors == 0))) then
+  local id = errorID or latestNativeID(self.grabber) or self.latestAddonError
   local entry = self.grabber and id and self.grabber:GetErrorByID(id)
-  local useAddon = self.grabber and (entry or #self.addonErrors > 0 or #self.errors == 0)
   self.addonFilter = nil
   self.panel.errorSearch:SetText('')
-  self:SelectErrorTab(useAddon, entry)
+  self:SelectErrorTab(true, entry)
  else
-  self:RefreshErrors()
+  self:SelectErrorTab(false)
  end
+ return not self.failed
 end
 
 function D:BuildErrors()
@@ -922,7 +973,10 @@ function D:BuildErrors()
  panel.clearBlocks:SetFrameLevel(panel.dragHandle:GetFrameLevel() + 1)
  local function dropdown(text, open)
   local button
-  button = UI:Button(panel, '', text, function() open(self, button) end, nil, true)
+  button = UI:Button(panel, '', text, function()
+   if button.contextMenu and button.contextMenu:IsShown() then button.contextMenu:Hide(); return end
+   open(self, button)
+  end, nil, true)
   UI:Background(button, UI.colors.hover)
   button.label = UI:Text(button, text, 11)
   button.label:SetPoint('LEFT', 7, 0); button.label:SetPoint('RIGHT', -20, 0); button.label:SetWordWrap(false)
@@ -939,11 +993,14 @@ function D:BuildErrors()
  UI:Tooltip(panel.blockToggle, L.blockHelp)
  local session = dropdown(L.addonErrorSessionCurrent, self.OpenSessionFilter)
  local filter = dropdown(L.addonErrorAll, self.OpenAddonFilter)
+ local kind = dropdown(L.addonErrorTypes, self.OpenTypeFilter)
+ panel.typeFilter = kind
  panel.sessionFilter, panel.addonFilter = session, filter
  session:SetPoint('TOPLEFT', 16, -64)
  filter:SetPoint('TOPLEFT', session, 'TOPRIGHT', 6, 0)
+ kind:SetPoint('TOPLEFT', filter, 'TOPRIGHT', 6, 0)
  local search = CreateFrame('EditBox', nil, panel); panel.errorSearch = search
- search:SetPoint('TOPLEFT', filter, 'TOPRIGHT', 6, 0); search:SetPoint('TOPRIGHT', -16, -64); search:SetHeight(28)
+ search:SetPoint('TOPLEFT', kind, 'TOPRIGHT', 6, 0); search:SetPoint('TOPRIGHT', -16, -64); search:SetHeight(28)
  search:SetAutoFocus(false); search:SetFontObject(ChatFontNormal); search:SetTextInsets(7, 26, 0, 0)
  UI:Background(search, UI.colors.hover); UI:Tooltip(search, L.searchAddonErrors)
  local placeholder = UI:Text(search, L.searchAddonErrors, 11); placeholder:SetPoint('LEFT', 7, 0); placeholder:SetAlpha(0.6)
@@ -958,8 +1015,9 @@ function D:BuildErrors()
  local scroll = UI:Scroll(panel); panel.errorList = scroll
  local function sizeList(_, width, height)
   panel.taintLevel:SetWidth(math.min(220, width * 0.44))
-  session:SetWidth(math.min(155, width * 0.3))
-  filter:SetWidth(math.min(125, width * 0.24))
+  session:SetWidth(math.min(155, width * 0.25))
+  filter:SetWidth(math.min(125, width * 0.21))
+  kind:SetWidth(math.min(135, width * 0.21))
   scroll:SetHeight(26 * math.max(2, math.min(7, math.floor(height / 120))))
   if self.detail then self:LayoutErrorTabs() end
  end
@@ -978,86 +1036,11 @@ function D:BuildErrors()
  self:LayoutErrorTabs()
 end
 
-function D:PreviewLineLimit()
- local value = tonumber(W.db.options.minimizedOutputLines) or 3
- return math.max(1, math.min(20, math.floor(value)))
-end
-
-function D:RefreshPreview()
- local limit = self:PreviewLineLimit()
- while #self.previewLines > limit do table.remove(self.previewLines, 1) end
- if not self.preview then return end
- local count = #self.previewLines
- self.previewTitle:SetText(count < self.previewCount and string.format(L.previewShowingLines, count, self.previewCount)
-  or string.format(L.newOutputLines, self.previewCount))
- self.previewTitle:SetTextColor(self.previewFailed and 1 or 0.55, self.previewFailed and 0.4 or 0.76, self.previewFailed and 0.4 or 1)
- local top, rowHeight = 16 + self.previewTitle:GetStringHeight(), 17
- for index, text in ipairs(self.previewLines) do
-  local row = self.previewRows[index]
-  if not row then
-   row = UI:Text(self.preview, '', 11); self.previewRows[index] = row
-   row:SetJustifyV('TOP'); row:SetWordWrap(false)
-  end
-  row:ClearAllPoints(); row:SetPoint('TOPLEFT', 10, -top - (index - 1) * rowHeight)
-  row:SetPoint('TOPRIGHT', -10, -top - (index - 1) * rowHeight); row:SetHeight(rowHeight)
-  row:SetText(text:gsub('|', '||')); row:Show()
- end
- for index = count + 1, #self.previewRows do self.previewRows[index]:Hide() end
- self.preview:SetHeight(top + count * rowHeight + 8)
- self.previewDirty, self.previewTick = nil, 0
-end
-
-function D:ResetPreview()
- self.previewLines, self.previewCount, self.previewFailed, self.previewDirty = {}, 0, nil, nil
- self.previewAge, self.previewTick = 0, 0
- if self.preview then
-  self.preview:Hide()
-  for _, row in ipairs(self.previewRows) do row:Hide() end
- end
-end
-
-function D:QueueOutput(text)
- local failed = self.nextOutputError
- self.nextOutputError = nil
- if not W.db or not W.db.options.minimizedOutput or not W.minimized or not W.minibar or not W.minibar:IsShown() then return end
- local first, limit = self.previewCount == 0, self:PreviewLineLimit()
- -- Display text has already passed through Console:Format; no secret values are inspected here.
- for sourceLine in (text .. '\n'):gmatch('(.-)\n') do
-  local line = sourceLine:gsub('|c%x%x%x%x%x%x%x%x', ''):gsub('|r', ''):gsub('||', '|')
-  if #line > 180 then line = line:sub(1, 180):gsub('[\194-\244][\128-\191]*$', '') .. '…' end
-  self.previewLines[#self.previewLines + 1] = line
-  if #self.previewLines > limit then table.remove(self.previewLines, 1) end
-  self.previewCount = self.previewCount + 1
- end
- self.previewFailed = self.previewFailed or failed
- self.previewDirty, self.previewAge = true, 0
- if not self.preview then self:BuildPreview() end
- if first then self:RefreshPreview() end
- self.preview:SetAlpha(1)
- self.preview:ClearAllPoints(); self.preview:SetPoint('TOPLEFT', W.minibar, 'BOTTOMLEFT', 0, addon.Debugger and addon.Debugger.paused and -34 or -4)
- self.preview:Show()
-end
-
-function D:BuildPreview()
- local preview = CreateFrame('Button', nil, W.minibar); self.preview = preview
- preview:SetSize(320, 55); preview:SetPoint('TOPLEFT', W.minibar, 'BOTTOMLEFT', 0, -4)
- preview:SetClampedToScreen(true)
- UI:Background(preview, { 0.07, 0.09, 0.13, 0.96 }); UI:Border(preview, { 0.25, 0.32, 0.42, 1 })
- self.previewTitle = UI:Text(preview, '', 11); self.previewTitle:SetPoint('TOPLEFT', 10, -8); self.previewTitle:SetPoint('TOPRIGHT', -10, -8)
- self.previewTitle:SetHeight(0); self.previewTitle:SetWordWrap(true)
- self.previewRows = {}
- preview:SetScript('OnClick', function() W:Show() end)
- preview:SetScript('OnUpdate', function(_, elapsed)
-  if not W.minimized or not W.db.options.minimizedOutput then self:ResetPreview(); return end
-  self.previewAge = (self.previewAge or 0) + elapsed
-  self.previewTick = (self.previewTick or 0) + elapsed
-  if self.previewDirty and self.previewTick >= 0.2 then
-   self:RefreshPreview()
-  end
-  local fade = math.max(0, math.min(1, (self.previewAge - 4) / 1.5))
-  preview:SetAlpha(1 - fade)
-  preview:ClearAllPoints(); preview:SetPoint('TOPLEFT', W.minibar, 'BOTTOMLEFT', 0, -4 - (addon.Debugger and addon.Debugger.paused and 30 or 0) + fade * 8)
-  if fade >= 1 then self:ResetPreview() end
- end)
- preview:SetScript('OnHide', function() preview:SetAlpha(1) end)
+-- Each of these is also a direct entry point from another addon or the UI.
+for _, method in ipairs({
+ 'InitializeAddonErrors', 'UpdateAddonErrorSource', 'OnAddonError', 'ShowErrors',
+ 'RefreshErrors', 'DrawErrorRows', 'OpenAddonFilter', 'OpenSessionFilter', 'OpenTypeFilter',
+ 'ScriptChanged', 'BindTaintButton', 'ClearAddonErrors', 'SaveErrorSession',
+}) do
+ D[method] = guarded(D[method])
 end

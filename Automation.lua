@@ -161,13 +161,48 @@ function A:Dispatch(event, startup, ...)
  for _, job in ipairs(jobs) do self:Run(job.id, job, event, ...) end
 end
 
+local function connectModules()
+ local db = W.db
+ local display, capture = _G.LuaWorkbenchDiagnostics, _G.LuaWorkbenchCapture
+ if display and display.version == 1 and display:IsReady() then
+  local options = db.options
+  local migrated = display:Migrate({
+   addonErrorMode = options.addonErrorMode, addonErrorPopup = options.addonErrorPopup,
+   addonErrorSound = options.addonErrorSound, saveErrorSessions = options.saveErrorSessions,
+   blockMonitor = options.blockMonitor,
+  }, db.addonErrorHistory, db.panelSizes and db.panelSizes.errors, db.panelPositions and db.panelPositions.errors, db.captureDecision)
+  if migrated then db.addonErrorHistory = nil end
+  db.diagnosticsMigrated = true
+  addon.Diagnostics:InitializeAddonErrors()
+ elseif capture and capture.version == 1 then
+  local function remember(id)
+   if id or capture.temporary then return end
+   local mode, save, revision, saveRevision = capture:GetConfig()
+   if mode then db.captureDecision = {mode = mode, save = save, revision = revision, saveRevision = saveRevision} end
+  end
+  local receipt = db.captureDecision
+  if type(receipt) == 'table' then
+   capture:Merge(receipt.mode, receipt.save, receipt.revision, receipt.saveRevision)
+  elseif not capture:GetConfig() and not db.diagnosticsMigrated then
+   -- Migration is never newer than an explicit decision in another addon.
+   capture:Merge(db.options.addonErrorMode, db.options.saveErrorSessions, 0, 0)
+  end
+  remember()
+  capture:Subscribe('LuaWorkbenchEditor', remember)
+ end
+end
+
 function A:OnEvent(event, ...)
  local startup = event == 'ADDON_LOADED' and (...) == addonName
  if startup then
   if self.initialized then return end
   W:Initialize()
   self.initialized = true
-  addon.Diagnostics:InitializeAddonErrors()
+  _G.LuaWorkbenchReadyV1 = _G.LuaWorkbenchReadyV1 or {}
+  _G.LuaWorkbenchReadyV1.editor = function(module)
+   if module == 'diagnostics' or not _G.LuaWorkbenchDiagnostics then connectModules() end
+  end
+  if not pcall(connectModules) then UI:Warn(L.diagnosticsFailure) end
   self:Refresh()
   W:UpdateMinimap()
   if addon.Debugger then addon.Debugger:RestoreStartup() end

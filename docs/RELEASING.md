@@ -15,12 +15,22 @@ Original project code and artwork use MIT. Bundled libraries retain their own te
 3. Run CI checks locally, commit, then tag and push the reviewed commit. Tags may also use `1.0.0-alpha1`, `1.0.0-beta1`, or `1.0.0-rc1`. Alpha tags produce alpha packages; beta and RC tags produce beta packages.
 4. Check the release workflow and the resulting files on all three services. A green source check is not an in-game test.
 
-The preparation script rejects missing, duplicate or empty tag sections and generates identical package and GitHub notes. One canonical `!!!LuaWorkbench.toc` lists all supported interface versions: Retail, Forever and TBC. The pinned packager runs once, detects all versions from that TOC, and uploads the same ZIP to CurseForge, Wago, WoWInterface and GitHub. WoWInterface compatibility labels are limited to the game versions supported by its API; the shared ZIP still includes support for all three clients. An archive check runs before uploads. The package includes runtime assets and license notices; developer files and local deployment scripts are excluded.
+The preparation script rejects missing, duplicate or empty tag sections and generates identical package and GitHub notes. Each addon has one matching TOC for Retail, Forever and TBC. The editor TOC carries the publisher IDs. All three manifests must agree on interface versions and package version.
 
-The local build copies the same TOC to every selected client and removes only the two obsolete LuaWorkbench flavor TOCs. Client selectors choose installation destinations, not different packages. Existing release tags and previously uploaded files stay unchanged.
+The pinned packager reads the editor metadata. Immediately before upload, the workflow’s packager patch replaces the flat export with a verified ZIP built from the three source manifests. The ZIP contains sibling folders `!!!LuaWorkbench`, `!!!LuaWorkbench_Capture` and `!!!LuaWorkbench_Diagnostics`. Each includes its own license. Both UI addons include the launcher, libraries, library notices and icon. The editor folder also holds the shared release notes. The validator compares the complete file list and each file’s contents with the checkout.
+
+To check a tagged package locally, substitute the exact changelog version in these commands.
+
+```sh
+python3 scripts/prepare_release.py 1.0.0
+python3 scripts/validate_archive.py --build 1.0.0 .release/LuaWorkbench-1.0.0.zip
+python3 scripts/validate_archive.py 1.0.0 .release/LuaWorkbench-1.0.0.zip
+```
+
+Versions beginning with `dev-` omit generated release notes and can be built directly. See the [development instructions](../README.md#development). All publishing services receive the same release ZIP. WoWInterface compatibility labels depend on the versions its API supports.
 
 Uploads to separate services are not transactional. On a failure, inspect which files were already published before retrying; do not move or reuse a published tag. The workflow has no manual upload trigger.
 
 ## Local deployment
 
-`build.sh` is a local, ignored convenience script and is deliberately absent from GitHub and release archives. It can deploy Retail, Forever and TBC to existing local clients. The committed `scripts/deploy.py` is also usable directly as documented in the main README. Neither deployment method publishes a release or touches SavedVariables.
+Use [scripts/deploy.py](../scripts/deploy.py) with an existing client’s `Interface/AddOns` directory as described in the [README](../README.md#local-deployment). Deployment uses the same runtime files as the ZIP. It removes only the two obsolete editor flavor TOCs and leaves SavedVariables intact.

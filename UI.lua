@@ -3,6 +3,12 @@ local UI = {}
 addon.UI = UI
 UI.colors = { background = { 0.055, 0.065, 0.085, 1 }, panel = { 0.085, 0.095, 0.12, 1 }, hover = { 0.16, 0.19, 0.24, 1 }, accent = { 0.22, 0.56, 0.96, 1 } }
 
+-- A failed module should still be noticeable without writing to chat.
+function UI:Warn(message)
+ local frame = _G.UIErrorsFrame
+ if frame then pcall(frame.AddMessage, frame, message, 1, 0.3, 0.3) end
+end
+
 function UI:PrimaryModifier()
  if _G.IsMacClient and _G.IsMacClient() then return _G.IsMetaKeyDown and _G.IsMetaKeyDown() or false end
  return _G.IsControlKeyDown and _G.IsControlKeyDown() or false
@@ -278,6 +284,13 @@ function UI:Scroll(parent)
  return scroll
 end
 
+local function enableReadOnly(box)
+ if not box.SetReadOnly or not pcall(box.SetReadOnly, box, true) then return false end
+ if not box.IsReadOnly then return true end
+ local ok, enabled = pcall(box.IsReadOnly, box)
+ return ok and enabled == true
+end
+
 function UI:Editor(parent, labelText, readonly)
  local panel = CreateFrame("Frame", nil, parent)
  self:Background(panel, self.colors.background)
@@ -294,6 +307,7 @@ function UI:Editor(parent, labelText, readonly)
  local box = CreateFrame("EditBox", nil, scroll)
  box:SetMultiLine(true)
  box:SetAutoFocus(false)
+ local restoreEdits = readonly and not enableReadOnly(box)
  box:SetFontObject(ChatFontNormal)
  box:SetSpacing(2)
  box:SetTextInsets(0, 0, 0, 0)
@@ -309,7 +323,7 @@ function UI:Editor(parent, labelText, readonly)
  end
  function input:SetText(text)
   if addon.BufferedPaste then addon.BufferedPaste:Finish(self.editBox) end
-  self.rawText = text
+  if restoreEdits then self.rawText = text end
   self.setting = true
   self.editBox:SetText(text)
   self.editBox:SetCursorPosition(0)
@@ -343,12 +357,15 @@ function UI:Editor(parent, labelText, readonly)
   end
  end)
  box:SetScript("OnEscapePressed", function() box:ClearFocus() end)
- box:SetScript("OnTextChanged", function(_, user)
-  if input.setting then return end
-  if readonly then
-   if user then input:SetText(input.rawText or "") end
-  elseif input.changed then input.changed(box:GetText()) end
- end)
+ if restoreEdits then
+  box:SetScript("OnTextChanged", function(_, user)
+   if user and not input.setting then input:SetText(input.rawText or "") end
+  end)
+ elseif not readonly then
+  box:SetScript("OnTextChanged", function()
+   if not input.setting and input.changed then input.changed(box:GetText()) end
+  end)
+ end
  return input
 end
 

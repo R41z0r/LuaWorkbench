@@ -2,6 +2,24 @@
 
 ## [Unreleased]
 
+### Added
+
+- Filter addon errors by type, with color-coded labels, report counts and multiple selections.
+- Use native read-only text fields for output, error reports and snapshots on supported clients.
+- Enable the editor, Capture and Diagnostics independently. The editor and Diagnostics share one minimap button.
+- Use /lwdiag for the error viewer and /lwerrors for Capture status and reports.
+- Diagnostics prefers Capture on clients with the SCRIPT_ERROR event and falls back to !BugGrabber when available. Reports distinguish different stacks and show the first and last occurrence.
+- Access archived reports with /lwdiag latest, /lwdiag list and /lwdiag status even if the viewer fails to open.
+
+### Fixed
+
+- Dismiss dropdown menus by clicking outside them.
+- Keep error details readable when a Lua syntax error contains an incomplete UTF-8 character.
+- Keep automatic warnings out of chat. Show a brief on-screen notice if a module fails.
+- Preserve history preferences during recovery from damaged storage.
+- Hand completed sessions to Diagnostics at logout or reload. Capture keeps reports if the display cannot accept them.
+- Include errors delivered to Capture during later logout handlers in the same session.
+
 ## [1.5.0] - 2026-12-13
 
 ### Added

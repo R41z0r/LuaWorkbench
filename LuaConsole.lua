@@ -8,22 +8,6 @@ local function pack(...)
 	return { n = select("#", ...), ... }
 end
 
-function Console:Format(value, colorSecrets)
- local hidden = colorSecrets and "|cff88ff88<secret>|r" or "<secret>"
-	if _G.issecretvalue and _G.issecretvalue(value) then return hidden end
-	local ok, text = pcall(tostring, value)
-	if not ok then return "<unprintable>" end
-	if _G.issecretvalue and _G.issecretvalue(text) then return hidden end
-	return (text:sub(1, 4000):gsub("\t", "    "))
-end
-
--- Captured traces are retained in diagnostics without the output value limit.
-function Console:FormatStack(value)
- if _G.issecretvalue and _G.issecretvalue(value) then return '<secret>' end
- if type(value) == 'string' then return value end
- return self:Format(value)
-end
-
 function Console:ScriptStack(stack)
  if type(stack) ~= 'string' or (_G.issecretvalue and _G.issecretvalue(stack)) then return end
  local lines, lastScript, internal = {}, nil, false

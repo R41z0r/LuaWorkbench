@@ -1,39 +1,60 @@
 #!/usr/bin/env python3
-"""Reject incompatible, incomplete or development-only release archives."""
+"""Build and check the exact three-addon ZIP from a source checkout."""
 import argparse
 from pathlib import Path
-import re
+import tempfile
 import zipfile
 
-PREFIX='!!!LuaWorkbench/'
-INTERFACES = {16001, 20506, 120100, 120105, 120107, 120200}
+from manifests import EDITOR, runtime_files
+from prepare_release import release_notes
+
+ROOT = Path(__file__).resolve().parent.parent
 
 
-def validate(path, tag):
+def contents(root, tag):
+    files = {path.as_posix(): data for path, data in runtime_files(root, tag).items()}
+    if not tag.startswith('dev-'):
+        notes = release_notes(root, tag).encode()
+        if notes != (root / 'PACKAGE_CHANGELOG.md').read_bytes() or b'[Unreleased]' in notes:
+            raise ValueError('Prepare release notes for this tag first')
+        files[f'{EDITOR}/PACKAGE_CHANGELOG.md'] = notes
+    return files
+
+
+def validate(path, tag, root=ROOT):
+    expected = contents(root, tag)
     with zipfile.ZipFile(path) as archive:
-        names = set(archive.namelist())
-        assert archive.testzip() is None
-        assert all(name.startswith(PREFIX) and '..' not in Path(name).parts for name in names)
-        banned = ('.github/', 'scripts/', 'Artwork/', 'docs/', '.env', '.git', 'build.sh', '.release')
-        assert not any(name[len(PREFIX):].startswith(banned) for name in names)
-        toc=archive.read(PREFIX+'!!!LuaWorkbench.toc').decode('utf-8-sig')
-        interfaces = re.findall(r'^## Interface: (.+)$', toc, re.M)
-        assert len(interfaces) == 1
-        assert {int(v.strip()) for v in interfaces[0].split(',')} == INTERFACES
-        assert re.search(r'^## Version: '+re.escape(tag)+r'\s*$',toc,re.M)
-        assert '@project-version@' not in toc and 'Dependencies:' not in toc
-        assert {name for name in names if name.endswith('.toc')} == {PREFIX+'!!!LuaWorkbench.toc'}
-        for line in toc.splitlines():
-            if line.strip() and not line.startswith('#'):
-                assert PREFIX+line.replace('\\','/') in names,line
-        for required in ['Assets/Icon.tga','LICENSE','THIRD_PARTY.md','PACKAGE_CHANGELOG.md']:
-            assert PREFIX+required in names,required
-        notes=archive.read(PREFIX+'PACKAGE_CHANGELOG.md').decode('utf-8-sig')
-        assert '## ['+tag+']' in notes and '[Unreleased]' not in notes
-    print('Verified release archive:',Path(path).name,tag)
+        names = archive.namelist()
+        if len(set(names)) != len(names) or set(names) != set(expected):
+            raise ValueError(f'Duplicate, missing or unexpected entries: {set(names) ^ set(expected)}')
+        for entry in archive.infolist():
+            data = expected[entry.filename]
+            if ((entry.external_attr >> 16) & 0o170000) not in (0, 0o100000):
+                raise ValueError(f'Unexpected file type: {entry.filename}')
+            if entry.file_size != len(data) or archive.read(entry) != data:
+                raise ValueError(f'Content mismatch: {entry.filename}')
+    print(f'Verified {len(expected)} files: {Path(path).name} ({tag})')
+
+
+def build(path, tag, root=ROOT):
+    path = Path(path)
+    if path.suffix != '.zip' or path.is_symlink():
+        raise ValueError('Expected a regular .zip output path')
+    files = contents(root, tag)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+        staged = Path(tmp) / path.name
+        with zipfile.ZipFile(staged, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
+            for name, data in sorted(files.items()):
+                archive.writestr(zipfile.ZipInfo(name), data, compress_type=zipfile.ZIP_DEFLATED)
+        validate(staged, tag, root)
+        staged.replace(path)
 
 
 if __name__ == '__main__':
-    parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('tag');parser.add_argument('archive')
-    a=parser.parse_args();validate(a.archive,a.tag)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--build', action='store_true')
+    parser.add_argument('tag')
+    parser.add_argument('archive', type=Path)
+    args = parser.parse_args()
+    (build if args.build else validate)(args.archive, args.tag)

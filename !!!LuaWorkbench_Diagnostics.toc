@@ -1,0 +1,45 @@
+## Interface: 16001, 20506, 120100, 120105, 120107, 120200
+## Title: !!!LuaWorkbench_Diagnostics
+## Notes: View addon errors and blocked actions.
+## Notes-deDE: Zeigt Addon-Fehler und blockierte Aktionen.
+## Notes-esES: Muestra errores de addons y acciones bloqueadas.
+## Notes-esMX: Muestra errores de addons y acciones bloqueadas.
+## Notes-frFR: Affiche les erreurs des addons et les actions bloquées.
+## Notes-itIT: Mostra errori degli addon e azioni bloccate.
+## Notes-koKR: 애드온 오류 및 차단된 행동을 표시합니다.
+## Notes-ptBR: Exibe erros de addons e ações bloqueadas.
+## Notes-ruRU: Показывает ошибки модификаций и заблокированные действия.
+## Notes-zhCN: 查看插件错误和被阻止的操作。
+## Notes-zhTW: 檢視插件錯誤與遭封鎖的操作。
+## Category: Development Tools
+## Category-deDE: Entwicklungstools
+## Category-esES: Herramientas de Desarrollo
+## Category-esMX: Herramientas de Desarrollo
+## Category-frFR: Outils de Développement
+## Category-itIT: Strumenti di sviluppo
+## Category-koKR: 개발 도구
+## Category-ptBR: Ferramentas de Desenvolvimento
+## Category-ruRU: Инструменты разработки
+## Category-zhCN: 开发工具
+## Category-zhTW: 開發工具
+## X-Category: Development Tools
+## IconTexture: Interface\AddOns\!!!LuaWorkbench_Diagnostics\Assets\Icon.tga
+## X-License: MIT
+## Author: LuaWorkbench contributors
+## Version: @project-version@
+## SavedVariables: LuaWorkbenchDiagnosticsDB
+## OptionalDeps: !!!LuaWorkbench_Capture, !BugGrabber
+
+libs\LibStub\LibStub.lua
+libs\CallbackHandler-1.0\CallbackHandler-1.0.lua
+libs\LibDataBroker-1.1\LibDataBroker-1.1.lua
+libs\LibDBIcon-1.0\LibDBIcon-1.0.lua
+Localization.lua
+Launcher.lua
+UI.lua
+DiagnosticHost.lua
+ReportText.lua
+Format.lua
+Menu.lua
+Diagnostics.lua
+DiagnosticStartup.lua
