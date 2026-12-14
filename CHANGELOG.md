@@ -2,8 +2,13 @@
 
 ## [Unreleased]
 
+## [2.0.0-beta1]
+
+This beta includes three addons. Enable the Editor and Diagnostics together on the first login to migrate settings and history. Capture requires the native error API in WoW 12.2.
+
 ### Added
 
+- Show help for available global and C_ namespace functions even when Blizzard supplies no signature.
 - Filter addon errors by type, with color-coded labels, report counts and multiple selections.
 - Use native read-only text fields for output, error reports and snapshots on supported clients.
 - Enable the editor, Capture and Diagnostics independently. The editor and Diagnostics share one minimap button.
@@ -13,6 +18,10 @@
 
 ### Fixed
 
+- Respect saved opt-outs when Diagnostics starts with damaged data, including when Capture loads last.
+- Keep distinct reports when two archived sessions share an ID after a reset.
+- Avoid drawing the error list twice when opening it after a burst of errors.
+- Reuse editor analysis during hover and reduce temporary allocations while searching reports or blinking the cursor.
 - Dismiss dropdown menus by clicking outside them.
 - Keep error details readable when a Lua syntax error contains an incomplete UTF-8 character.
 - Keep automatic warnings out of chat. Show a brief on-screen notice if a module fails.
