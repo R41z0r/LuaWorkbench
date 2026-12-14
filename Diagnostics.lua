@@ -122,6 +122,7 @@ local function sessionName(scope)
 end
 
 function D:SelectErrorSession(scope)
+ self.searchCache = nil
  self.errorScope, self.addonFilter, self.selected = scope, nil, nil
  if not self.grabber and #history() == 0 then return self:SelectErrorTab(not self.editorReady) end
  self.panel.errorList:SetVerticalScroll(0)
@@ -327,6 +328,7 @@ function D:UpdateAddonErrorSource()
  end
  self:CancelDeferredError()
  self.grabber = grabber
+ self.searchCache = nil
  self.pendingAddonError, self.latestAddonError, self.unreadAddonError = nil, nil, nil
  self.addonErrors, self.errorScope, self.addonFilter, self.typeFilter = {}, nil, nil, nil
  if grabber then
@@ -542,6 +544,7 @@ function D:ClearAddonErrors()
   return
  end
  if not self.grabber then return end
+ self.searchCache = nil
  -- Reset() would also erase previous sessions and received reports.
  if self.grabber == addon.NativeErrors then
   self.grabber:Clear()
@@ -790,6 +793,27 @@ function D:DrawErrorRows()
  end
 end
 
+-- Cache by field content, not report identity. BugGrabber can update a report
+-- in place. Limit both the number of keys and the combined key/value bytes.
+local function matches(cache, value, query)
+ if _G.issecretvalue and _G.issecretvalue(value) then
+  return Console:FormatStack(value):lower():find(query, 1, true)
+ end
+ if not value then return end
+ if type(value) ~= 'string' then value = Console:FormatStack(value) end
+ local text = cache.fields[value]
+ if not text then
+  text = value:lower()
+  local bytes = #value + #text
+  if cache.count < 2048 and cache.bytes + bytes <= 1024 * 1024 then
+   cache.fields[value] = text
+   cache.count = cache.count + 1
+   cache.bytes = cache.bytes + bytes
+  end
+ end
+ return text:find(query, 1, true)
+end
+
 function D:RefreshErrors()
  if not self.panel then return end
  local addonTab = self.addonTab
@@ -815,15 +839,19 @@ function D:RefreshErrors()
    UI:Tooltip(filter, name)
   end
   errors, owners = self:SessionEntries()
+  if query == '' then
+   self.searchCache = nil
+  elseif not self.searchCache then
+   self.searchCache = { fields = {}, count = 0, bytes = 0 }
+  end
   if query ~= '' or self.addonFilter then
    local unfiltered = errors
    errors = {}
-   local function matches(value)
-    return value and Console:FormatStack(value):lower():find(query, 1, true)
-   end
+   local cache = self.searchCache
    for _, entry in ipairs(unfiltered) do
     if (not self.addonFilter or errorAddon(entry) == self.addonFilter)
-     and (query == '' or matches(entry.message) or matches(entry.stack) or matches(entry.locals)) then
+     and (query == '' or matches(cache, entry.message, query) or matches(cache, entry.stack, query)
+      or matches(cache, entry.locals, query)) then
      errors[#errors + 1] = entry
     end
    end
@@ -1029,7 +1057,7 @@ function D:BuildErrors()
  scroll:HookScript('OnVerticalScroll', function() self:DrawErrorRows() end)
  self.detail = UI:Editor(panel, L.errorDetails, true)
  self.detail.label:SetHeight(18); self.detail.label:SetWordWrap(false)
- panel:HookScript('OnHide', function() self.detail:ClearFocus() end)
+ panel:HookScript('OnHide', function() self.searchCache = nil; self.detail:ClearFocus() end)
  local copy = UI:Action(self.detail.frame, 'copy', L.copyOutputAction, L.copyOutputHint, function() self.detail:SetFocus(); self.detail:HighlightText() end)
  panel.copyError = copy
  copy:SetPoint('TOPRIGHT', -8, -2)
