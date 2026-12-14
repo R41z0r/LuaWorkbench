@@ -238,6 +238,7 @@ function Parser:statement()
    local values=self:expressions()
    for i, target in ipairs(targets) do
     local first, member, value=target.token, target.member, values[i]
+    if not first.definition and not target.direct and identifier(first) then first.assignmentRoot = true end
     if target.computed and first.definition and first.definition.value then
      local owner=first.definition.value
      owner.completionInvalidated0=owner.completionInvalidated0 or (self.items[self.index-1] or first).finish

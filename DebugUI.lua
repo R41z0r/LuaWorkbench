@@ -605,7 +605,7 @@ function U:HoverUpdate(elapsed, target, record)
  local x, y = GetCursorPosition(); local scale = font:GetEffectiveScale()
  local sourcePosition = addon.Query.Editor:HoverSourcePosition(input, x / scale, y / scale)
  local path = sourcePosition and self:HoverPath(source, sourcePosition)
- local apiName = apiHover and sourcePosition and addon.APIHelp:Paths(source)[sourcePosition]
+ local apiName = apiHover and sourcePosition and addon.APIHelp:HoverName(source, sourcePosition)
  if self.hoverTrace then
   self:TraceHover('glyph-hit', sourcePosition, sourcePosition and C:GetLinePosition(source, sourcePosition - 1), x / scale, y / scale)
  end

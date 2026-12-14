@@ -9,7 +9,7 @@ function A:Enabled()
 end
 
 function A:Refresh()
- self.source, self.paths = nil, nil
+ self.source, self.paths, self.hoverCandidates = nil, nil, nil
  self.revision = self.revision + 1
  local editor, console = addon.Query.Editor, addon.Query.Console
  editor.colorRevision = (editor.colorRevision or 0) + 1
@@ -167,17 +167,28 @@ function A:SetEnabled(enabled)
  self:Refresh()
 end
 
--- Resolve documented global names statically. Never execute hovered code.
+local function excludeReplacements(paths, blocked, globals)
+ for position, name in pairs(paths) do
+  local namespace = name:match('^([^.]+)%.')
+  if blocked[name] or (namespace and (blocked[namespace] or globals[namespace])) then paths[position] = nil end
+ end
+end
+
+-- Resolve global names statically. Never execute hovered code.
 function A:Paths(source, force)
  if (not force and not self:Enabled()) or not self.ready then return {} end
  if self.source == source and self.paths then return self.paths end
  local analysis = addon.Analysis:Get(source)
+ local candidates
  local paths, blocked, chain, root, previous, declaration = {}, {}, nil, nil, nil, nil
  for _, token in ipairs(analysis.tokens) do
   if token.kind ~= 'space' and token.kind ~= 'newline' and token.kind ~= 'comment' then
    if token.kind == 'identifier' or token.kind == 'call' then
     if previous and previous.text == '.' and chain then
-     chain = chain .. '.' .. token.text
+     -- API names have at most one namespace, optionally prefixed by _G.
+     -- Stop here rather than building every prefix of a long member chain.
+     local dot = chain ~= '_G' and chain:find('.', root.text == '_G' and 4 or 1, true)
+     chain = not dot and chain .. '.' .. token.text or nil
     elseif previous and (previous.text == '.' or previous.text == ':') then
      chain, root = nil, nil
     else
@@ -187,21 +198,50 @@ function A:Paths(source, force)
     end
     if chain and root and not token.definition then
      local name = chain:gsub('^_G%.', '')
-     if self.index[name] and not analysis.globals[name] then
-      paths[token.start] = name
-      if declaration then blocked[name] = true end
+     if not analysis.globals[name] then
+      if self.index[name] then
+       paths[token.start] = name
+      elseif not analysis.limited and (not name:find('.', 1, true) or name:match('^C_[%w_]+%.')) then
+       -- Keep undocumented names out of highlighting and argument hints.
+       candidates = candidates or {}
+       candidates[token.start] = name
+      end
      end
     end
    elseif token.text ~= '.' then
-    if token.text == '=' and chain then blocked[chain:gsub('^_G%.', '')] = true end
+    if chain and (token.text == '=' or declaration or (token.text == ',' and root.assignmentRoot)) then
+     blocked[chain:gsub('^_G%.', '')] = true
+    end
     chain, root = nil, nil
    end
    previous = token
   end
  end
- for position, name in pairs(paths) do if blocked[name] then paths[position] = nil end end
- self.source, self.paths = source, paths
+ if next(blocked) or next(analysis.globals) then
+  excludeReplacements(paths, blocked, analysis.globals)
+  if candidates then excludeReplacements(candidates, blocked, analysis.globals) end
+ end
+ self.source, self.paths, self.hoverCandidates = source, paths, candidates
  return paths
+end
+
+-- Match the knowledge base's runtime scope without opening it or calling code.
+local function availableFunction(name)
+ local namespace, key = name:match('^(C_[%w_]+)%.([%w_]+)$')
+ if not namespace and name:find('.', 1, true) then return false end
+ local owner = _G
+ if namespace then owner = rawget(_G, namespace) end
+ if (_G.issecretvalue and _G.issecretvalue(owner)) or type(owner) ~= 'table' then return false end
+ local value = rawget(owner, key or name)
+ return not (_G.issecretvalue and _G.issecretvalue(value)) and type(value) == 'function'
+end
+
+function A:HoverName(source, position)
+ if not self.ready or not self:Enabled() then return end
+ local documented = self:Paths(source)[position]
+ if documented then return documented end
+ local name = self.hoverCandidates and self.hoverCandidates[position]
+ if name and availableFunction(name) then return name end
 end
 
 function A:AtCursor(source, cursor)
@@ -246,6 +286,10 @@ function A:FullDescription(name, rich, links)
  if not rich and self.text[name] then return self.text[name] end
  local entry = self.catalog and self.catalog[name]
  local info = entry and entry.info or self:FunctionInfo(name)
+ if not info and availableFunction(name) then
+  entry = { runtime = true }
+  info = { Name = name, Documentation = { L.apiUndocumented } }
+ end
  if not info then return end
  local function color(text, kind)
   text = text:gsub('|', '||')
