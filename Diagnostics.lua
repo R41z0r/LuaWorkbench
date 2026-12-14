@@ -129,6 +129,10 @@ function D:SelectErrorSession(scope)
  self:RefreshErrors()
 end
 
+function D:AddonCount()
+ return self.pendingCaptureCount or #self.addonErrors
+end
+
 function D:OpenSessionFilter(button)
  local entries = {}
  local function choice(scope, text, count)
@@ -137,9 +141,9 @@ function D:OpenSessionFilter(button)
    action = function() self:SelectErrorSession(scope) end,
   }
  end
- local saved, total = history(), #self.addonErrors
+ local saved, total = history(), self:AddonCount()
  for _, session in ipairs(saved) do total = total + #session.entries end
- if self.grabber then choice(nil, sessionName(nil), #self.addonErrors) end
+ if self.grabber then choice(nil, sessionName(nil), self:AddonCount()) end
  choice('all', sessionName('all'), total)
  for index, session in ipairs(saved) do
   local prefix = index == 1 and (L.addonErrorSessionPrevious .. '  ·  ') or ''
@@ -148,7 +152,22 @@ function D:OpenSessionFilter(button)
  W:OpenMenu(button, entries, button)
 end
 
+local function readCurrentErrors(self)
+ local grabber = self.grabber
+ local errors = {}
+ if grabber then
+  local db, session = grabber:GetDB(), grabber:GetSessionId()
+  for index = #(db or {}), 1, -1 do
+   local entry = db[index]
+   if sessionError(entry, session) then errors[#errors + 1] = entry end
+  end
+ end
+ self.pendingCaptureCount = nil
+ return errors
+end
+
 function D:SessionEntries()
+ if self.pendingCaptureCount then self.addonErrors = readCurrentErrors(self) end
  if not self.errorScope then return self.addonErrors end
  local entries, owners = {}, {}
  if self.errorScope == 'all' then
@@ -188,7 +207,7 @@ end
 
 function D:UpdateErrorIndicator()
  if not self.errorTint then return end
- local active = self.grabber and #self.addonErrors > 0
+ local active = self.grabber and self:AddonCount() > 0
  local flash = active and self.unreadAddonError and self.indicatorButton:IsVisible()
  if not flash then self.errorPulse:Stop() end
  self.errorTint:SetShown(active == true)
@@ -205,14 +224,7 @@ end
 
 function D:RefreshAddonErrors()
  local grabber = self.grabber
- local errors = {}
- if grabber then
-  local db, session = grabber:GetDB(), grabber:GetSessionId()
-  for index = #(db or {}), 1, -1 do
-   local entry = db[index]
-   if sessionError(entry, session) then errors[#errors + 1] = entry end
-  end
- end
+ local errors = readCurrentErrors(self)
  if #errors == 0 then
   if not self.errorScope then self.addonFilter = nil end
   self.unreadAddonError, self.latestAddonError = nil, nil
@@ -269,7 +281,16 @@ function D:OnAddonError(errorID)
   local pending = self.pendingAddonError
   self.pendingAddonError = nil
   if not self.grabber or not pending then return end
-  self:RefreshAddonErrors()
+  -- Capture contains only this session's local reports. BugGrabber can also
+  -- contain foreign and older entries, so its counts still require filtering.
+  if self.grabber == addon.NativeErrors and not (self.panel and self.panel:IsVisible())
+   and self.grabber:GetErrorByID(pending) then
+   self.pendingCaptureCount = #self.grabber:GetDB()
+   self:UpdateErrorIndicator()
+   self:UpdateBadge()
+  else
+   self:RefreshAddonErrors()
+  end
   if not self.failed then self:NotifyAddonError(pending) end
  end))
 end
@@ -572,7 +593,7 @@ function D:ClearErrors()
 end
 
 function D:ErrorCount()
- return #self.errors + #self.addonErrors
+ return #self.errors + self:AddonCount()
 end
 
 function D:UpdateBadge()

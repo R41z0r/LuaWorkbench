@@ -210,7 +210,7 @@ function api:RegisterEditor(editor)
  return true
 end
 
-function api:AddonCount() return #D.addonErrors end
+function api:AddonCount() return D:AddonCount() end
 function api:ScriptChanged() D:ScriptChanged() end
 function api:BindTaintButton(button) D:BindTaintButton(button) end
 function api:RefreshTaint() D:RefreshTaint() end
