@@ -42,27 +42,35 @@ local function remember()
  end
 end
 
+-- A reset serial and a repeated timestamp can produce the same capture ID.
+-- Replays may still carry the original ID after an earlier collision.
+local function replay(session, old)
+ local id = session.id
+ if type(id) ~= 'string' or type(old.id) ~= 'string' then return false end
+ if old.id:sub(1, #id) ~= id or old.id:find('[^+]', #id + 1) then return false end
+ if session.started ~= old.started or session.version ~= old.version or session.build ~= old.build
+  or #session.entries ~= #old.entries then return false end
+ for i, entry in ipairs(session.entries) do
+  local prior = old.entries[i]
+  for key, value in pairs(entry) do if prior[key] ~= value then return false end end
+  for key in pairs(prior) do if entry[key] == nil then return false end end
+ end
+ return true
+end
+
 -- Keep the ten most recent sessions across both providers. Acknowledge only
 -- after insertion into a persistent destination, never into a recovery DB.
 local function import(session, current)
  if W.temporary or not validSession(session) then return false end
  local history = W.db.addonErrorHistory or {}
- local index = 1
- if current then
-  -- The session ending now is the newest even after a clock rollback.
-  -- A reset collector serial must not alias an older ID at the same time.
-  local ids = {}
-  for _, old in ipairs(history) do
-   if session == old then return true end
-   if old.id then ids[old.id] = true end
-  end
-  while ids[session.id] do session.id = session.id .. '+' end
- else
-  for _, old in ipairs(history) do
-   if session == old or (session.id and old.id == session.id) then return true end
-   if old.started > session.started then index = index + 1 end
-  end
+ local index, ids = 1, {}
+ for _, old in ipairs(history) do
+  -- The session ending now is always new, even after a clock rollback.
+  if session == old or (not current and replay(session, old)) then return true end
+  if type(old.id) == 'string' then ids[old.id] = true end
+  if not current and old.started > session.started then index = index + 1 end
  end
+ while ids[session.id] do session.id = session.id .. '+' end
  table.insert(history, index, session)
  while #history > 10 do table.remove(history) end
  W.db.addonErrorHistory = history
@@ -91,9 +99,9 @@ local function connectCapture()
  local db = W.db
  if W.temporary then
   local mode, save, revision, saveRevision = capture:GetConfig()
-  if mode and (W.explicitOff or W.noArchive) then
-   if W.explicitOff then mode, revision = 'off', db.configRevision end
-   if W.noArchive then save, saveRevision = false, db.saveRevision end
+  if W.offRevision then mode, revision = 'off', W.offRevision end
+  if W.noArchiveRevision then save, saveRevision = false, W.noArchiveRevision end
+  if mode and (W.offRevision or W.noArchiveRevision) then
    capture:Merge(mode, save, revision, saveRevision)
   end
   -- A temporary display must not send its defaults back to the collector
@@ -156,7 +164,16 @@ end
 -- Keep unimportable history in the editor and retry on the next joint load.
 function api:Migrate(legacy, history, size, position, receipt)
  local db = W.db
- if W.temporary then return false end
+ if W.temporary then
+  if type(receipt) == 'table' then
+   -- Keep opt-outs for late Capture loads, without importing recovery defaults.
+   if receipt.mode == 'off' then W.offRevision = math.max(W.offRevision or 0, tonumber(receipt.revision) or 0) end
+   if receipt.save == false then W.noArchiveRevision = math.max(W.noArchiveRevision or 0, tonumber(receipt.saveRevision) or 0) end
+   connectCapture()
+   D:UpdateAddonErrorSource()
+  end
+  return false
+ end
  if not db.migrated then
   if legacy.addonErrorMode == 'off' and (tonumber(db.configRevision) or 0) == 0 then
    db.options.addonErrorMode = 'off'

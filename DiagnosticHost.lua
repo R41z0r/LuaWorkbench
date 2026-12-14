@@ -6,13 +6,16 @@ addon.Query = { Console = {} }
 function W:Recover(db)
  local options = type(db) == 'table' and db.options
  local mode = type(options) == 'table' and options.addonErrorMode
- self.explicitOff = mode == 'off'
- self.noArchive = type(options) == 'table' and options.saveErrorSessions == false
  if mode ~= 'auto' and mode ~= 'on' then mode = 'off' end
  self.temporary = true
  self.db = { options = { addonErrorMode = mode }, minimap = {},
   saveRevision = type(db) == 'table' and tonumber(db.saveRevision) or 0,
   configRevision = type(db) == 'table' and tonumber(db.configRevision) or 0 }
+ -- Keep original opt-out revisions separate from the live display settings.
+ if type(options) == 'table' then
+  if options.addonErrorMode == 'off' then self.offRevision = self.db.configRevision end
+  if options.saveErrorSessions == false then self.noArchiveRevision = self.db.saveRevision end
+ end
  if type(options) == 'table' and type(options.saveErrorSessions) == 'boolean' then
   self.db.options.saveErrorSessions = options.saveErrorSessions
  end
