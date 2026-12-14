@@ -40,14 +40,39 @@ function W:Fonts()
  return fonts
 end
 
+local function applyFont(input, key, options)
+ local box, default = input.editBox, ChatFontNormal:GetFont()
+ local size, style = options[key .. 'Size'] or 14, options[key .. 'Style'] or ''
+ if key == 'output' and _G.PixelUtil and PixelUtil.GetNearestPixelSize then
+  -- Keep glyphs and native selection on the same physical pixel grid.
+  -- Fractional row advances can accumulate a visible offset over many rows.
+  local scale = box:GetEffectiveScale()
+  if scale and scale > 0 then
+   size = PixelUtil.GetNearestPixelSize(size, scale, 1)
+   box:SetSpacing(PixelUtil.GetNearestPixelSize(2, scale, 1))
+  end
+ end
+ if box:SetFont(options[key .. 'Font'] or default, size, style) == false then
+  box:SetFont(default, size, style)
+ end
+end
+
+function W:WatchOutputScale()
+ local output = self.output
+ output.editBox:RegisterEvent('UI_SCALE_CHANGED')
+ output.editBox:RegisterEvent('DISPLAY_SIZE_CHANGED')
+ output.editBox:SetScript('OnEvent', function()
+  applyFont(output, 'output', self.db.options)
+  output.scrollFrame:UpdateScrollChildRect()
+ end)
+end
+
 function W:ApplyOptions()
  local options = self.db.options
- local default = ChatFontNormal:GetFont()
  for _, item in ipairs({ { addon.Query.Console.input, 'code' }, { addon.Query.Console.output, 'output' }, { addon.Snippets.panel and addon.Snippets.panel.code, 'code' } }) do
   local input, key = item[1], item[2]
   if input then
-   local ok = input.editBox:SetFont(options[key .. 'Font'] or default, options[key .. 'Size'] or 14, options[key .. 'Style'] or '')
-   if ok == false then input.editBox:SetFont(default, options[key .. 'Size'] or 14, options[key .. 'Style'] or '') end
+   applyFont(input, key, options)
    if key == 'code' and input.queryLineNumbers then
     local width = math.max(36, math.ceil((options.codeSize or 14) * 3))
     input.queryLineNumbers.gutter:SetWidth(width)

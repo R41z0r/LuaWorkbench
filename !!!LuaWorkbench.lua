@@ -601,6 +601,7 @@ function Workspace:Build()
  self.output.editBox:SetScript('OnKeyDown', function(_, key) self:RunShortcut(key) end)
  self.output.editBox:SetScript('OnKeyUp', function(_, key) if key == 'F5' then self.f5Held = nil end end)
  Console.output = self.output
+ self:WatchOutputScale()
  self.output.scrollFrame:HookScript('OnScrollRangeChanged', function(outputScroll)
   if Console:AutoScrollEnabled() then outputScroll:SetVerticalScroll(outputScroll:GetVerticalScrollRange()) end
  end)
