@@ -43,13 +43,14 @@ end
 local function applyFont(input, key, options)
  local box, default = input.editBox, ChatFontNormal:GetFont()
  local size, style = options[key .. 'Size'] or 14, options[key .. 'Style'] or ''
- if key == 'output' and _G.PixelUtil and PixelUtil.GetNearestPixelSize then
+ local pixel = _G.PixelUtil
+ if key == 'output' and pixel and pixel.GetNearestPixelSize then
   -- Keep glyphs and native selection on the same physical pixel grid.
   -- Fractional row advances can accumulate a visible offset over many rows.
   local scale = box:GetEffectiveScale()
   if scale and scale > 0 then
-   size = PixelUtil.GetNearestPixelSize(size, scale, 1)
-   box:SetSpacing(PixelUtil.GetNearestPixelSize(2, scale, 1))
+   size = pixel.GetNearestPixelSize(size, scale, 1)
+   box:SetSpacing(pixel.GetNearestPixelSize(2, scale, 1))
   end
  end
  if box:SetFont(options[key .. 'Font'] or default, size, style) == false then
