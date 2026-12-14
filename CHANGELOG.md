@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [2.0.0-beta2] - 2026-12-14
+
+### Fixed
+
+- Keep text selection aligned with the output text at different UI scales, including in long logs and after changing the display size.
+
 ## [2.0.0-beta1]
 
 This beta includes three addons. Enable the Editor and Diagnostics together on the first login to migrate settings and history. Capture requires the native error API in WoW 12.2.
