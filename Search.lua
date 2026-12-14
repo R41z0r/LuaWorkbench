@@ -4,9 +4,9 @@ addon.Search = Search
 
 -- Plain-text matching: code punctuation is never interpreted as a pattern.
 function Search:Matches(source, query, matchCase, wholeWord)
- source = source:gsub('\r\n', '\n'):gsub('\r', '\n')
  local matches = {}
  if query == '' then return matches end
+ source = source:gsub('\r\n', '\n'):gsub('\r', '\n')
  local text, needle = source, query
  if not matchCase then text, needle = text:lower(), needle:lower() end
  local offset = 1

@@ -191,7 +191,15 @@ function Editor:Tokenize(source, maxTokens, firstSource, lastSource)
   local token=raw[i]
   if lastSource and token.start > lastSource then break end
   if not firstSource or token.finish >= firstSource then
-   result[#result+1]={kind=token.kind, text=source:sub(token.start,math.min(token.finish,lastSource or token.finish)), start=token.start, finish=token.finish, closed=token.closed}
+   local text = token.text
+   if lastSource and token.finish > lastSource then text=source:sub(token.start,lastSource) end
+   -- A fifth field doubles the hash capacity even when its value is nil.
+   -- Reserve that space only for closure state or later parser annotations.
+   if token.closed ~= nil or token.kind == 'identifier' or token.kind == 'call' then
+    result[#result+1]={kind=token.kind, text=text, start=token.start, finish=token.finish, closed=token.closed}
+   else
+    result[#result+1]={kind=token.kind, text=text, start=token.start, finish=token.finish}
+   end
   end
  end
  local finish = limit == 0 and 0 or (raw[limit] and raw[limit].finish or (#raw > 0 and raw[#raw].finish or 0))
@@ -232,7 +240,7 @@ function Editor:RetainedColors(previous, source, spans)
  return colors
 end
 
-function Editor:Render(source, firstSource, lastSource, deferred)
+function Editor:Render(source, firstSource, lastSource, deferred, previousSpans)
  local result, spans, offset = {}, {}, 0
  local analysis
  if addon.Analysis then
@@ -245,8 +253,17 @@ function Editor:Render(source, firstSource, lastSource, deferred)
  local tokens = viewportOnly and self:ViewportTokens(source, firstSource, lastSource)
   or (analysis and analysis.tokens or self:Tokenize(source, nil, firstSource, lastSource))
  local apiPaths = analysis and addon.APIHelp and addon.APIHelp:Paths(source) or {}
- for _, token in ipairs(tokens) do
-  if (not firstSource or token.finish >= firstSource) and (not lastSource or token.start <= lastSource) then
+ local firstToken, upper = 1, #tokens + 1
+ if analysis and firstSource then
+  while firstToken < upper do
+   local middle = math.floor((firstToken + upper) / 2)
+   if tokens[middle].finish < firstSource then firstToken = middle + 1 else upper = middle end
+  end
+ end
+ for i = firstToken, #tokens do
+  local token = tokens[i]
+  if lastSource and token.start > lastSource then break end
+  if not firstSource or token.finish >= firstSource then
   local start = math.max(token.start, firstSource or token.start)
   local finish = math.min(token.finish, lastSource or token.finish)
   -- Each physical line is self-contained so a large viewport can be drawn by
@@ -264,7 +281,12 @@ function Editor:Render(source, firstSource, lastSource, deferred)
   local color = raw ~= '\n' and self:Color(colorKind)
   local rendered = color and ('|c' .. color .. text .. '|r') or text
   local first = offset + (color and 10 or 0) + 1
-  spans[#spans + 1] = { first = first, last = first + #text - 1, source = part, text = raw, kind = token.kind, colorKind = colorKind }
+  -- Keep a fresh list for hover invalidation, recycling only the input's own records.
+  local index = #spans + 1
+  local span = previousSpans and previousSpans[index] or {}
+  span.first, span.last, span.source = first, first + #text - 1, part
+  span.text, span.kind, span.colorKind, span.region = raw, token.kind, colorKind, nil
+  spans[index] = span
   result[#result + 1] = rendered
   offset = offset + #rendered
   part = ending + 1
@@ -703,11 +725,13 @@ function Editor:Paint(input)
   or (deferred and state.renderAnalysis ~= analysis) then
   local owner = addon.Workspace and addon.Workspace.current
   local options = deferred and {colors = not analysis and state.colorOwner == owner and self:RetainedColors(state.renderSource, source, state.renderSpans) or {}}
+  -- Deferred colors can reference the old spans until rendering completes.
+  local previousSpans = state.renderSource == source and first and last and (not deferred or analysis) and state.renderSpans
   state.colorOwner = owner
   state.colorRevision = self.colorRevision
   state.renderSource, state.renderFirst, state.renderLast = source, first, last
   local rendered
-  rendered, state.renderSpans = self:Render(source, first, last, options)
+  rendered, state.renderSpans = self:Render(source, first, last, options, previousSpans)
   state.renderAnalysis = analysis
   state.renderedText = rendered
  end
