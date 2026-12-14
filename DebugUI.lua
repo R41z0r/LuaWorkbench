@@ -544,8 +544,15 @@ end
 
 -- Resolve only names and raw dotted fields; hovering never evaluates Lua expressions.
 function U:HoverPath(source, position)
- if self.tokenSource ~= source then self.tokenSource, self.hoverTokens = source, addon.Query.Editor:Tokenize(source) end
- local tokens = self.hoverTokens
+ local analysis = addon.Analysis and addon.Analysis.cache[source]
+ local tokens = analysis and not analysis.limited and analysis.tokens
+ if tokens then
+  -- Borrow analysis tokens only for this lookup, so eviction can release them.
+  self.tokenSource, self.hoverTokens = nil, nil
+ else
+  if self.tokenSource ~= source then self.tokenSource, self.hoverTokens = source, addon.Query.Editor:Tokenize(source) end
+  tokens = self.hoverTokens
+ end
  for index, token in ipairs(tokens) do
   if position >= token.start and position <= token.finish and (token.kind == 'identifier' or token.kind == 'call') then
    local first = index
