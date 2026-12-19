@@ -41,12 +41,14 @@ function Editor:IndentWidth()
  return addon.Workspace and addon.Workspace.db and addon.Workspace.db.options.indentWidth or 4
 end
 
-function Editor:ScanTokens(source, maxTokens, firstSource, lastSource, scanStart, checkpoints)
- local tokens, index, length, count = {}, scanStart or 1, #source, 0
+function Editor:ScanTokens(source, maxTokens, firstSource, lastSource, scanStart, checkpoints, appendTo)
+ local tokens, index, length, count = appendTo or {}, scanStart or 1, #source, 0
  local function add(kind, finish, closed)
   count = count + 1
   if not firstSource or finish >= firstSource then
-   tokens[#tokens + 1] = { kind = kind, text = source:sub(index, finish), start = index, finish = finish, closed = closed }
+   local token = { kind = kind, text = source:sub(index, finish), start = index, finish = finish }
+   if closed ~= nil then token.closed = closed end
+   tokens[#tokens + 1] = token
   end
   index = finish + 1
   if checkpoints and kind == 'newline' and index-(checkpoints[#checkpoints] or 1) >= 4096 then
@@ -66,6 +68,8 @@ function Editor:ScanTokens(source, maxTokens, firstSource, lastSource, scanStart
  end
  while index <= length and (not lastSource or index <= lastSource) do
   if maxTokens and count >= maxTokens then
+   -- Keep the cache lexical. Each caller handles the tail at its own limit.
+   if appendTo then break end
    add('plain', length)
    tokens[#tokens].truncated = true
    break
@@ -138,10 +142,10 @@ function Editor:ViewportTokens(source, firstSource, lastSource)
  return self:ScanTokens(source,nil,firstSource,lastSource,points[low],additions)
 end
 
--- Only lexical data is shared. Analysis owns and may annotate its returned tokens.
+-- The analysis pass borrows lexical tokens and copies writable name slots.
 -- Keep one bounded source snapshot; edits invalidate from a token boundary, including
 -- preceding whitespace because an identifier can look ahead to a call parenthesis.
-function Editor:Tokenize(source, maxTokens, firstSource, lastSource)
+function Editor:Tokenize(source, maxTokens, firstSource, lastSource, forAnalysis)
  if #source > 200000 then
   local tokens=self:ScanTokens(source,maxTokens,firstSource,lastSource)
   if lastSource then for _,token in ipairs(tokens) do token.text=source:sub(token.start,math.min(token.finish,lastSource)) end end
@@ -174,10 +178,13 @@ function Editor:Tokenize(source, maxTokens, firstSource, lastSource)
  local limit = math.min(maxTokens or 50000, 50000)
  local start = #raw > 0 and raw[#raw].finish+1 or 1
  if start <= #source and (not lastSource or start <= lastSource) and #raw < limit then
-  local tail = self:ScanTokens(source, limit-#raw, nil, lastSource, start)
-  for _,token in ipairs(tail) do
-   if not token.truncated then raw[#raw+1]=token end
-  end
+  self:ScanTokens(source, limit-#raw, nil, lastSource, start, nil, raw)
+ end
+ -- Analysis reads the complete cache once and owns its result array. Other
+ -- consumers (notably the debugger) must receive independent writable tokens.
+ if forAnalysis and not firstSource and not lastSource and #raw <= limit
+  and (#source == 0 or (#raw > 0 and raw[#raw].finish == #source)) then
+  return raw, true
  end
  local result = {}
  local first, upper = 1, math.min(#raw,limit)+1
@@ -405,12 +412,7 @@ function Editor:HoverSourcePosition(input, x, y)
  local positions=layout and layout.source == state.renderSource and layout.positions
  local firstSource,lastSource
  if positions and scrollOffset and viewport then
-  for _,line in ipairs(positions) do
-   if line.offset+line.height >= scrollOffset and line.offset < scrollOffset+viewport then
-    firstSource=firstSource or line.sourceStart
-    lastSource=line.sourceEnd
-   end
-  end
+  firstSource,lastSource = self:VisibleRange(input,state.renderSource)
  end
  local cache = state.hoverAreas
  local height, width = font:GetHeight(), font:GetWidth()

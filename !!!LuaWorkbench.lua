@@ -175,7 +175,7 @@ function Workspace:RefreshTree()
  local offset = 0
  for _, row in ipairs(self.rows) do
   row.dirty = not row.folder and self:IsSnippetDirty(row.id)
-  row.detail = not row.folder and (#row.matches > 0 and string.format(L.matches, #row.matches) or (row.dirty and self.db.options.dirtyText and L.unsaved)) or nil
+  row.detail = not row.folder and (row.matchCount > 0 and string.format(L.matches, row.matchCount) or (row.dirty and self.db.options.dirtyText and L.unsaved)) or nil
   row.offset, row.height = offset, row.detail and 40 or 26
   offset = offset + row.height
  end
@@ -233,7 +233,7 @@ function Workspace:RefreshTree()
      return
     end
     self:Select(selected.id)
-    if #selected.matches > 0 and self.snippetSearch:GetText() ~= '' then
+    if selected.matchCount > 0 and self.snippetSearch:GetText() ~= '' then
      self:OpenFind(self.snippetSearch:GetText())
      self:Find(1, true)
     end

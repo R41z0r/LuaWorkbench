@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [2.0.0-beta3] - 2026-12-19
+
+### Changed
+
+- Speed up snippet searches by reusing match counts for unchanged snippets.
+- Show debugger tooltips faster when hovering over variables in long scripts.
+- Reduce CPU time and temporary memory use when analyzing code as you type or switch snippets.
+
 ## [2.0.0-beta2] - 2026-12-14
 
 ### Fixed

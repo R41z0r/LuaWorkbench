@@ -553,13 +553,18 @@ function U:HoverPath(source, position)
   if self.tokenSource ~= source then self.tokenSource, self.hoverTokens = source, addon.Query.Editor:Tokenize(source) end
   tokens = self.hoverTokens
  end
- for index, token in ipairs(tokens) do
-  if position >= token.start and position <= token.finish and (token.kind == 'identifier' or token.kind == 'call') then
+ local lo, hi = 1, #tokens
+ while lo <= hi do
+  local index = math.floor((lo+hi)/2)
+  local token = tokens[index]
+  if position < token.start then hi=index-1
+  elseif position > token.finish then lo=index+1
+  elseif token.kind == 'identifier' or token.kind == 'call' then
    local first = index
    while first > 2 and tokens[first - 1].text == '.' and (tokens[first - 2].kind == 'identifier' or tokens[first - 2].kind == 'call') do first = first - 2 end
    local path = source:sub(tokens[first].start, token.finish)
    return path
-  end
+  else return nil end
  end
 end
 
