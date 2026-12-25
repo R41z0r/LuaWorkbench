@@ -1,4 +1,4 @@
-## Interface: 16001, 20506, 120100, 120105, 120107, 120200
+## Interface: 16001, 16002, 20506, 120100, 120105, 120107, 120200
 ## Title: !!!LuaWorkbench_Diagnostics
 ## Notes: View addon errors and blocked actions.
 ## Notes-deDE: Zeigt Addon-Fehler und blockierte Aktionen.

@@ -1,4 +1,4 @@
-## Interface: 16001, 20506, 120100, 120105, 120107, 120200
+## Interface: 16001, 16002, 20506, 120100, 120105, 120107, 120200
 ## Title: !!!LuaWorkbench_Capture
 ## Notes: Collects WoW errors without a viewer.
 ## Notes-deDE: Sammelt WoW-Fehler ohne Anzeige.

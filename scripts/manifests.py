@@ -13,7 +13,7 @@ MODULES = {
 }
 LIBRARIES = [f'libs/{name}/{name}.lua' for name in
              ('LibStub', 'CallbackHandler-1.0', 'LibDataBroker-1.1', 'LibDBIcon-1.0')]
-INTERFACES = {16001, 20506, 120100, 120105, 120107, 120200}
+INTERFACES = {16001, 16002, 20506, 120100, 120105, 120107, 120200}
 
 
 def manifest(name, text, version):
