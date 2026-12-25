@@ -102,6 +102,8 @@ function UI:SearchClear(box, refresh)
  return button
 end
 
+local toolbarScale = { close = 7/4, expand = 7/6, minimize = 7/5, eventTrace = 7/8 }
+
 function UI:Button(parent, icon, tooltip, callback, color, borderHover)
  local button = CreateFrame("Button", nil, parent)
  button:SetSize(30, 28)
@@ -127,7 +129,11 @@ function UI:Button(parent, icon, tooltip, callback, color, borderHover)
  end
  highlight:Hide()
  button.iconStrokes = {}
+ -- Match the 14-unit toolbar grid without resizing other panels or hit areas.
+ local toolbar = parent.isWorkbenchToolbar
+ local scale = toolbar and toolbarScale[icon] or 1
  local function line(x1, y1, x2, y2)
+  x1, y1, x2, y2 = x1 * scale, y1 * scale, x2 * scale, y2 * scale
   -- Axis-aligned strokes need a nonzero rectangular area on every client.
   if x1 == x2 or y1 == y2 then
    local stroke = button:CreateTexture(nil, "ARTWORK")
@@ -149,6 +155,8 @@ function UI:Button(parent, icon, tooltip, callback, color, borderHover)
   texture:SetSize(18, 18); texture:SetPoint("CENTER")
   texture:SetTexture(icon == "search" and "Interface\\Common\\UI-Searchbox-Icon" or "Interface\\Buttons\\UI-OptionsButton")
   if icon == "options" then texture:SetDesaturated(true); texture:SetVertexColor(0.78, 0.82, 0.9, 1) end
+ elseif toolbar and icon == "?" then
+  local label = self:Text(button, icon, 19); label:SetPoint("CENTER")
  elseif icon == "!" then
   line(0, 7, 0, -2); line(0, -5, 0, -7)
  elseif icon == "frameStack" or icon == "inspector" then
@@ -162,7 +170,7 @@ function UI:Button(parent, icon, tooltip, callback, color, borderHover)
   line(-7, 7, 7, 7); line(7, 7, 7, -7); line(7, -7, -7, -7); line(-7, -7, -7, 7)
   line(-7, 2, 7, 2); line(-7, -3, 7, -3); line(-2, 7, -2, -7)
  elseif icon == "eventTrace" then
-  line(-8, 0, -4, 0); line(-4, 0, -1, 6); line(-1, 6, 2, -6); line(2, -6, 5, 0); line(5, 0, 8, 0)
+  line(-8, 0, -4, 0); line(-4, 0, -1, 8); line(-1, 8, 2, -8); line(2, -8, 5, 0); line(5, 0, 8, 0)
  elseif icon == "debug" then
   line(-4, 5, 4, 5); line(-4, 5, -4, -5); line(4, 5, 4, -5); line(-4, -5, 4, -5)
   line(0, 4, 0, -4); line(-2, 7, 2, 7)

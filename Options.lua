@@ -91,6 +91,44 @@ function W:ApplyOptions()
  self:RefreshTree()
 end
 
+local function dropdownArrow(button, inset)
+ for step = 1, 4 do
+  local arrow = button:CreateTexture(nil, 'ARTWORK')
+  arrow:SetColorTexture(0.8, 0.85, 0.94, 1); arrow:SetSize(9 - step * 2, 1)
+  arrow:SetPoint('RIGHT', button, 'RIGHT', -inset - step, 3 - step)
+ end
+end
+
+function W:OpenOutputLimitMenu(button, parent)
+ local console = addon.Query.Console
+ local current, entries = console:OutputLimit(), {}
+ for _, limit in ipairs({ 50, 100, 250, 500, 1000, 2000, 5000, 10000, 25000, 50000, console.maxOutputLines }) do
+  local selected = limit
+  entries[#entries + 1] = { text = tostring(limit), selected = limit == current, action = function()
+   self.db.options.outputLimit = selected
+   console:Refresh()
+   if self.optionsFrame then self.optionsFrame.refreshOutputLimit() end
+  end }
+ end
+ self:OpenMenu(button, entries, parent, parent and button:GetWidth())
+end
+
+function W:BuildOutputLimitButton(output)
+ local button = CreateFrame('Button', nil, output.frame)
+ output.limitButton = button
+ button:SetSize(126, 28); button:SetPoint('TOPLEFT', 6, -3)
+ dropdownArrow(button, 3)
+ local hover = button:CreateTexture(nil, 'HIGHLIGHT')
+ hover:SetAllPoints(); hover:SetColorTexture(1, 1, 1, 0.06)
+ UI:Tooltip(button, L.outputLimit)
+ button:SetScript('OnClick', function()
+  GameTooltip:Hide()
+  if button.contextMenu and button.contextMenu:IsShown() then button.contextMenu:Hide()
+  else self:OpenOutputLimitMenu(button, button) end
+ end)
+ button:SetScript('OnHide', function() if button.contextMenu then button.contextMenu:Hide() end end)
+end
+
 function W:ShowOptions()
  self:HidePanels(self.optionsFrame)
  if self.syntaxFrame then self.syntaxFrame:Hide() end
@@ -120,11 +158,7 @@ function W:ShowOptions()
    track = button:CreateTexture(nil, 'ARTWORK'); track:SetSize(26, 12); track:SetPoint('RIGHT', -10, 0)
    knob = UI:Dot(button, 8)
   else
-   for step = 1, 4 do
-    local arrow = button:CreateTexture(nil, 'ARTWORK')
-    arrow:SetColorTexture(0.8, 0.85, 0.94, 1); arrow:SetSize(9 - step * 2, 1)
-    arrow:SetPoint('RIGHT', button, 'RIGHT', -14 - step, 3 - step)
-   end
+   dropdownArrow(button, 14)
   end
   local hover = button:CreateTexture(nil, 'HIGHLIGHT'); hover:SetAllPoints(); hover:SetColorTexture(1, 1, 1, 0.06)
   local function refresh()
@@ -139,6 +173,7 @@ function W:ShowOptions()
   button:SetScript('OnClick', function() action(button, refresh); refresh() end)
   refresh()
   rows[#rows + 1] = { label = text, button = button, section = section, refresh = refresh }
+  return refresh
  end
  for _, item in ipairs({ { 'code', L.optionsTabEditor }, { 'output', L.optionsTabOutput } }) do
   local key = item[1]
@@ -191,15 +226,8 @@ function W:ShowOptions()
   end
   self:OpenMenu(button, entries)
  end)
- setting(L.outputLimit, function() return tostring(addon.Query.Console:OutputLimit()) end, function(button, refresh)
-  local entries = {}
-  for _, limit in ipairs({ 50, 100, 250, 500, 1000, 2000, 5000, 10000, 25000, 50000, addon.Query.Console.maxOutputLines }) do
-   local selected = limit
-   entries[#entries + 1] = { text = tostring(limit), selected = limit == addon.Query.Console:OutputLimit(), action = function()
-    options.outputLimit = selected; addon.Query.Console:Refresh(); refresh()
-   end }
-  end
-  self:OpenMenu(button, entries)
+ panel.refreshOutputLimit = setting(L.outputLimit, function() return tostring(addon.Query.Console:OutputLimit()) end, function(button)
+  self:OpenOutputLimitMenu(button)
  end)
  toggle(L.secretDumpChat, 'secretDumpChat', false)
  section = 1

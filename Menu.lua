@@ -1,7 +1,7 @@
 local _, addon = ...
 local W, UI = addon.Workspace, addon.UI
 
-function W:OpenMenu(owner, entries, parent)
+function W:OpenMenu(owner, entries, parent, minWidth)
  local host = parent or self
  if not host.contextMenu then
   local menu = CreateFrame('Frame', nil, parent or self.window)
@@ -47,7 +47,7 @@ function W:OpenMenu(owner, entries, parent)
  local menu = host.contextMenu
  if menu.globalClick then menu:RegisterEvent('GLOBAL_MOUSE_DOWN')
  else menu.waitForMouseRelease = IsMouseButtonDown('LeftButton') or IsMouseButtonDown('RightButton') end
- local width, measured, labels = 242, {}, {}
+ local width, measured, labels = minWidth or 242, {}, {}
  for index, entry in ipairs(entries) do
   labels[index] = UI:AddonIcon(entry.addonName) .. entry.text:gsub('|', '||')
   if entry.color then labels[index] = '|cff' .. entry.color .. labels[index] .. '|r' end

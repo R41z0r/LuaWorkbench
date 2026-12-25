@@ -509,6 +509,7 @@ function Workspace:Build()
  end)
  _G.UISpecialFrames[#_G.UISpecialFrames + 1] = 'LuaWorkbenchWindow'
  local titlebar = CreateFrame('Frame', nil, window)
+ titlebar.isWorkbenchToolbar = true
  titlebar:SetPoint('TOPLEFT'); titlebar:SetPoint('TOPRIGHT'); titlebar:SetHeight(34)
  titlebar:EnableMouse(true)
  titlebar:RegisterForDrag('LeftButton')
@@ -622,6 +623,7 @@ function Workspace:Build()
  self.outputClear = clear
  self.output.label:ClearAllPoints(); self.output.label:SetPoint('TOPLEFT', 12, -10)
  self.output.label:SetWidth(110); self.output.label:SetWordWrap(false)
+ self:BuildOutputLimitButton(self.output)
  self.clearOnRunHint = UI:Text(self.output.frame, L.clearOnRun, 11)
  self.clearOnRunHint:SetPoint('TOPLEFT', 12, -32); self.clearOnRunHint:SetPoint('TOPRIGHT', -16, -32)
  self.clearOnRunHint:SetHeight(14); self.clearOnRunHint:SetWordWrap(false)
