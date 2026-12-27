@@ -12,6 +12,6 @@ To enable the local pre-commit hook in a trusted clone, review the hook and scri
 
 Run `python3 scripts/check_changes.py --staged` to test the Git index. The hook checks whitespace and validates a temporary copy of staged files, including all tracked Lua, manifests, locales and the shared ZIP. Changes limited to README.md, CONTRIBUTING.md, Artwork/README.md and Markdown under docs/ only need the whitespace check. Release notes and bundled notices still get full validation.
 
-GitHub tests the proposed merge as `validate` for pull requests, including forks. Branch pushes use a separate check and defer to an open PR for the same branch and commit when detected. Report which game clients and addon combinations you tested in game.
+GitHub tests the proposed merge as `validate` for pull requests, including forks. Branch pushes check whitespace first. If a PR is open, they wait up to 40 seconds for full validation of the same commit and base revision to start or pass. Otherwise the branch runs its own checks. Report which game clients and addon combinations you tested in game.
 
 Do not include credentials, personal paths, SavedVariables, local build scripts or generated release output. Preserve bundled library notices. Contributions to original project code are accepted under the MIT license in LICENSE. Third-party libraries retain their respective terms.
