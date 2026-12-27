@@ -89,9 +89,9 @@ end
 
 function D:SaveErrorSession()
  if W.temporary then return end
- if not W.db.migrated and W.db.options.saveErrorSessions == nil then return end
+ if W.db.options.saveErrorSessions ~= true then return end
  -- Capture owns native sessions until Diagnostics acknowledges their import.
- if not self.grabber or self.grabber == addon.NativeErrors or W.db.options.saveErrorSessions == false or self.sessionSaved then return end
+ if not self.grabber or self.grabber == addon.NativeErrors or self.sessionSaved then return end
  local entries = {}
  local version, build = _G.GetBuildInfo()
  local db, id = self.grabber:GetDB(), self.grabber:GetSessionId()

@@ -25,10 +25,19 @@ function W:TreeRows()
  return rows
 end
 
+-- A damaged counter must still advance to a distinct decimal ID in Lua 5.1.
+function W:NextSerial(value)
+ if type(value) ~= 'number' or not (value >= 0 and value < 99999999999999) then return 1 end
+ return math.floor(value) + 1
+end
+
 function W:NewFolder()
  self:EndRename(false)
- self.db.folderSerial = (self.db.folderSerial or 0) + 1
- local id = 'folder' .. self.db.folderSerial
+ local id
+ repeat
+  self.db.folderSerial = self:NextSerial(self.db.folderSerial)
+  id = 'folder' .. self.db.folderSerial
+ until not self.db.folders[id]
  self.db.folders[id] = { name = L.newFolder .. ' ' .. self.db.folderSerial }
  self.selectedFolder = id
  self.snippetSearch:SetText('')
@@ -81,6 +90,23 @@ function W:ShowSnippetMenu(button)
  self:OpenMenu(button, entries)
 end
 
+function W:PruneBreakpoints()
+ local db, debugger = self.db, addon.Debugger
+ if not debugger or type(db.debugBreakpoints) ~= 'table' then return end
+ for id, record in pairs(db.debugBreakpoints) do
+  if not db.drafts[id] then
+   local saved = db.snippets[id]
+   if not saved then
+    debugger:RemoveBreakpoints(id)
+   elseif db.options.restoreDrafts == false and type(record) == 'table' and type(saved.source) == 'string' then
+    -- Keep valid points, but never archive the discarded edit as their source.
+    local source = self:NormalizeSource(saved.source)
+    if record.source ~= source then debugger:GetBreakpoints(id, source) end
+   end
+  end
+ end
+end
+
 function W:DiscardSessionDrafts()
  for id in pairs(self.db.drafts) do
   if not self.db.snippets[id] then
@@ -88,6 +114,7 @@ function W:DiscardSessionDrafts()
   end
  end
  self.db.drafts = {}
+ self:PruneBreakpoints()
  if not self.db.snippets[self.db.selected] then self.db.selected = nil end
 end
 

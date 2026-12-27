@@ -179,8 +179,23 @@ function P:chunk(stops, nonempty)
  self.blockDepth = self.blockDepth + 1
  if self.blockDepth > 60 then error('Debugger compiler: block nesting limit', 0) end
  if nonempty and stops[self:peek().text] then self:checkpoint(self:peek()) end
- while self:peek().kind ~= 'eof' and not stops[self:peek().text] do self:statement() end
+ local first = self.index
+ while self:peek().kind ~= 'eof' and not stops[self:peek().text] do
+  if self.boundaries and self.index > first and self.last.text ~= ';' and self:peek().text ~= ';' then
+   self.boundaries[self.index] = true
+  end
+  self:statement()
+ end
  self.blockDepth = self.blockDepth - 1
+end
+
+-- Parse the same Lua grammar without generating debugger code. Newlines alone
+-- cannot tell a statement boundary from a continued expression or a call.
+function D:StatementBoundaries(items)
+ local parser = setmetatable({ items=items, index=1, steps=0, depth=0, blockDepth=0, scopes={{}},
+  eof={kind='eof',text='',line=1}, helper='', serial=0, frame='', lines={}, boundaries={},
+  checkpoint=function() end, edit=function() end, bindings=function() return '' end }, P)
+ if pcall(parser.chunk, parser, {}) then return parser.boundaries end
 end
 
 function D:Compile(source)

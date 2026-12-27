@@ -53,6 +53,7 @@ Menu.lua
 Organization.lua
 Snippets.lua
 Options.lua
+Macro.lua
 Help.lua
 Helpers.lua
 Automation.lua

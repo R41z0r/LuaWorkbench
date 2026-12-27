@@ -136,6 +136,25 @@ function D:GetBreakpoints(id, source, edit)
  return points
 end
 
+-- A line move swaps a block with its neighbor, even when their text is identical.
+function D:MoveBreakpoints(id, source, result, from, through, direction)
+ local points = self:GetBreakpoints(id, source)
+ if not next(points) then return end
+ local starts = lineStarts(source)
+ local first, last = lineAt(starts, from), lineAt(starts, through)
+ local neighbor = direction < 0 and first - 1 or last + 1
+ local mapped = {}
+ for line in pairs(points) do
+  local target = line
+  if line == neighbor then target = direction < 0 and last or first
+  elseif line >= first and line <= last then target = line + direction end
+  mapped[target] = true
+ end
+ self.breakpoints[id], self.breakpointSources[id] = mapped, result
+ self.breakpointRevision = (self.breakpointRevision or 0) + 1
+ self:PersistBreakpoints(id)
+end
+
 function D:RuntimeBreakpoints(id, source)
  local points = self:GetBreakpoints(id)
  if not source or source == self.breakpointSources[id] then return points end
@@ -293,8 +312,14 @@ function D:StartInvocation(item)
  local context = item.context or { cache = {}, loading = {}, chain = {} }
  self.activeContext = context
  local source = self.sources[item.sourceId or self.scriptId]
- local environment = item.environment or self:MakeEnvironment(source, context, item.event)
- if item.callback then environment.event = item.args[2] end
+ local environment = item.environment
+ if item.callback then
+  environment.event = item.args[2]
+ else
+  -- Configured events share script globals, but each dispatch has a fresh helper cache.
+  environment = self:MakeEnvironment(source, context, item.event, source.eventEnvironment)
+  if item.event then source.eventEnvironment = environment end
+ end
  local chunk, failure = item.callback
  if not chunk then
   chunk, failure = _G.loadstring(source.compiled, '=LuaWorkbench debugger [' .. tostring(source.id) .. ']')
@@ -307,7 +332,13 @@ function D:StartInvocation(item)
  self:Resume(unpack(item.args, 1, item.args.n))
 end
 
-function D:MakeEnvironment(source, context, event)
+local function unwindHelpers(context, depth)
+ while #context.chain > depth do
+  local id = table.remove(context.chain); context.loading[id] = nil
+ end
+end
+
+function D:MakeEnvironment(source, context, event, environment)
  local generation = self.generation
  local function output(...)
   if generation ~= self.generation then return end
@@ -321,10 +352,16 @@ function D:MakeEnvironment(source, context, event)
   local count = select('#', ...)
   for index = 1, count do local value = select(index, ...); devtools(value, count > 1 and ('arg[' .. index .. ']') or nil) end
  end
- local environment = setmetatable({ addon = addon, editor = addon, event = event,
-  print = output, dump = dump, DevTools_Dump = devtools,
- }, { __index = _G })
- environment.requireHelper = function(name) return self:LoadHelper(context, name, event, generation) end
+ environment = environment or setmetatable({ addon = addon, editor = addon }, { __index = _G })
+ environment.event, environment.print, environment.dump, environment.DevTools_Dump = event, output, dump, devtools
+ environment.requireHelper = function(name)
+  -- Only terminal evaluation is non-yielding. Normal imports can pause inside a helper.
+  if not self.evaluating then return self:LoadHelper(context, name, event, generation) end
+  local depth = #context.chain
+  local ok, value = _G.pcall(self.LoadHelper, self, context, name, event, generation)
+  if not ok then unwindHelpers(context, depth); error(value, 0) end
+  return value
+ end
  environment[source.metadata.helperName] = function(operation, ...)
   if operation == 'method' then
    local receiver, method = ...
@@ -348,17 +385,17 @@ function D:MakeEnvironment(source, context, event)
   local results = pack(_G.pcall(api, ...))
   self.protectedDepth = previous
   -- A caught helper initialization error must not poison later imports.
-  while #context.chain > chainDepth do
-   local id = table.remove(context.chain); context.loading[id] = nil
-  end
+  unwindHelpers(context, chainDepth)
   if not results[1] then error(results[2], 0) end
   return unpack(results, 2, results.n)
  end
  environment.pcall = function(...) return protectedCall(_G.pcall, ...) end
  environment.xpcall = function(...) return protectedCall(_G.xpcall, ...) end
- local builtins = {}
- for name in pairs(environment) do builtins[name] = true end
- self.environmentBuiltinSets[environment] = builtins
+ if not self.environmentBuiltinSets[environment] then
+  local builtins = {}
+  for name in pairs(environment) do builtins[name] = true end
+  self.environmentBuiltinSets[environment] = builtins
+ end
  return environment
 end
 
@@ -453,13 +490,14 @@ function D:Start(id, source, eventList, managedEvents)
  end
  self.eventSet = {}
  for _, name in ipairs(eventList or {}) do
-  local event = addon.Automation:ValidateEvent(name)
+  local units = type(name) == 'table' and name.units or nil
+  local event = addon.Automation:ValidateEvent(units and name.name or name, units)
   if not event then self:Fail(L.invalidEvent); return false end
-  self.eventSet[event] = true
+  self.eventSet[event] = units or true
  end
  self.checkpoint, self.budgetToken = {}, {}
  self.dropped, self.terminalLines = 0, {}
- local points = self:GetBreakpoints(id, source)
+ local points = self:RuntimeBreakpoints(id, source)
  local hasValidPoint = false
  for line in pairs(points) do if metadata.lines[line] then hasValidPoint = true; break end end
  self.mode = hasValidPoint and 'continue' or 'into'
@@ -469,8 +507,10 @@ function D:Start(id, source, eventList, managedEvents)
   self.events:SetScript('OnEvent', function(_, event, ...) self:Enqueue(event, ...) end)
  end
  if not managedEvents then
-  for event in pairs(self.eventSet) do
-   local ok, result = pcall(self.events.RegisterEvent, self.events, event)
+  for event, filter in pairs(self.eventSet) do
+   local ok, result
+   if filter == true then ok, result = pcall(self.events.RegisterEvent, self.events, event)
+   else ok = addon.Automation:RegisterUnits(self.events, event, filter) end
    if not ok or result == false then self.events:UnregisterAllEvents(); self:Fail(L.invalidEvent); return false end
   end
  end

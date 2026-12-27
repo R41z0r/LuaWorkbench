@@ -37,8 +37,8 @@ end
 
 local function remember()
  local db = W.db
- if addon.Remember and not W.temporary then
-  pcall(addon.Remember, db.options.addonErrorMode or 'auto', db.options.saveErrorSessions ~= false, db.configRevision or 0, db.saveRevision or 0)
+ if addon.Remember and not W.temporary and db.options.addonErrorMode then
+  pcall(addon.Remember, db.options.addonErrorMode, db.options.saveErrorSessions == true, db.configRevision or 0, db.saveRevision or 0)
  end
 end
 
@@ -101,7 +101,7 @@ local function connectCapture()
   local mode, save, revision, saveRevision = capture:GetConfig()
   if W.offRevision then mode, revision = 'off', W.offRevision end
   if W.noArchiveRevision then save, saveRevision = false, W.noArchiveRevision end
-  if mode and (W.offRevision or W.noArchiveRevision) then
+  if W.offRevision or W.noArchiveRevision then
    capture:Merge(mode, save, revision, saveRevision)
   end
   -- A temporary display must not send its defaults back to the collector
@@ -109,7 +109,7 @@ local function connectCapture()
   addon.SyncCapture()
   return
  end
- if capture:GetConfig() or db.migrated or db.options.addonErrorMode then
+ if capture:GetConfig() or db.options.addonErrorMode or db.options.saveErrorSessions ~= nil then
   capture:Merge(db.options.addonErrorMode, db.options.saveErrorSessions, db.configRevision, db.saveRevision)
   addon.SyncCapture()
  end
@@ -134,7 +134,8 @@ local function acceptArchives()
 end
 
 function api:GetOption(key)
- if key == 'saveErrorSessions' and not W.db.migrated and W.db.options[key] == nil then return false end
+ if key == 'saveErrorSessions' then return W.db.options[key] == true end
+ if key == 'addonErrorMode' and not W.db.options[key] and addon.NativeErrors and not D.grabber then return 'off' end
  if optionKeys[key] then return W.db.options[key] end
 end
 
@@ -144,14 +145,14 @@ function api:SetOption(key, value)
   if value ~= 'auto' and value ~= 'on' and value ~= 'off' then return end
  elseif type(value) ~= 'boolean' then return end
  local db = W.db
- if key == 'addonErrorMode' and not db.migrated and db.options.saveErrorSessions == nil then
+ if key == 'addonErrorMode' and db.options.saveErrorSessions == nil then
   db.options.saveErrorSessions = false
  end
  db.options[key] = value
  if key == 'addonErrorMode' or key == 'saveErrorSessions' then
   local field = key == 'addonErrorMode' and 'configRevision' or 'saveRevision'
   db[field] = math.max(_G.time(), (tonumber(db[field]) or 0) + 1)
-  if addon.NativeErrors and (db.migrated or db.options.addonErrorMode) then
+  if addon.NativeErrors and db.options.addonErrorMode then
    addon.NativeErrors:Configure(db.options.addonErrorMode, db.options.saveErrorSessions, db.configRevision or 0, db.saveRevision or 0)
   end
   remember()
@@ -169,6 +170,15 @@ function api:Migrate(legacy, history, size, position, receipt)
    -- Keep opt-outs for late Capture loads, without importing recovery defaults.
    if receipt.mode == 'off' then W.offRevision = math.max(W.offRevision or 0, tonumber(receipt.revision) or 0) end
    if receipt.save == false then W.noArchiveRevision = math.max(W.noArchiveRevision or 0, tonumber(receipt.saveRevision) or 0) end
+  end
+  -- Legacy opt-outs predate receipts and have revision zero per setting.
+  if legacy.addonErrorMode == 'off' and (type(receipt) ~= 'table' or (tonumber(receipt.revision) or 0) == 0) then
+   W.offRevision = W.offRevision or 0
+  end
+  if legacy.saveErrorSessions == false and (type(receipt) ~= 'table' or (tonumber(receipt.saveRevision) or 0) == 0) then
+   W.noArchiveRevision = W.noArchiveRevision or 0
+  end
+  if W.offRevision or W.noArchiveRevision then
    connectCapture()
    D:UpdateAddonErrorSource()
   end

@@ -155,6 +155,8 @@ function UI:Button(parent, icon, tooltip, callback, color, borderHover)
   texture:SetSize(18, 18); texture:SetPoint("CENTER")
   texture:SetTexture(icon == "search" and "Interface\\Common\\UI-Searchbox-Icon" or "Interface\\Buttons\\UI-OptionsButton")
   if icon == "options" then texture:SetDesaturated(true); texture:SetVertexColor(0.78, 0.82, 0.9, 1) end
+ elseif icon == "dropdown" then
+  line(-4, 2, 0, -2); line(0, -2, 4, 2)
  elseif toolbar and icon == "?" then
   local label = self:Text(button, icon, 19); label:SetPoint("CENTER")
  elseif icon == "!" then

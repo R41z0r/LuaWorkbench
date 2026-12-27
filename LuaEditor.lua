@@ -1047,7 +1047,7 @@ function Editor:Attach(input)
    local indented, cursor = self:NewlineIndent(previous, frame:GetText(), frame:GetCursorPosition())
    if indented then
     if state.breakpointEdit then state.breakpointEdit.expectedSource = indented end
-    self:SetSource(input, indented, cursor)
+    self:SetSource(input, indented, cursor, true)
    end
   end
  end)

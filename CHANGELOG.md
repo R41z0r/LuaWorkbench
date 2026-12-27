@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+### Added
+
+- Filter custom events by unit in Script Settings with shortcuts such as `party*`, `raid*` and `raid5-10`. Automatic runs and event debugging use the same filter.
+- See the character count beside the cursor position and use the menu beside Format Code or right-click in the editor to copy a compact `/run` preview. The preview checks the 255-character limit and lets you run the macro outside combat.
+
+### Fixed
+
+- Preserve paired brackets across line breaks and move breakpoints with their lines, even when adjacent lines match.
+- Keep script globals across debug events, preserve draft breakpoints during startup debugging and allow failed helper imports to be retried in the debug terminal.
+- Remove breakpoint data for discarded drafts, protect existing scripts and folders when ID counters are stale, and keep unsaved text snippets intact when the insertion list is empty.
+- Wait for a capture choice on fresh installations and respect independent capture and archiving preferences during recovery.
+- Show global API signatures when widget methods share their names and keep the inspector above the editor.
+- Recover from output formatting errors during automatic runs and retain all arguments in large dumps.
+
 ## [2.0.0-beta3] - 2026-12-19
 
 ### Changed

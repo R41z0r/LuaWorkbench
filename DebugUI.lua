@@ -54,7 +54,7 @@ function U:Start(events)
  if events then
   local options = addon.Automation:Options(W.current)
   for _, entry in ipairs(options.events) do
-   if entry.enabled and not seen[entry.name] then names[#names + 1] = entry.name; seen[entry.name] = true end
+   if entry.enabled and not seen[entry.name] then names[#names + 1] = entry.units and entry or entry.name; seen[entry.name] = true end
   end
   if options.login and not seen.PLAYER_LOGIN then names[#names + 1] = 'PLAYER_LOGIN' end
   if #names == 0 then C:SetStatus(L.debugNoEvents, true); addon.Automation:Toggle(W.debugButton); return end

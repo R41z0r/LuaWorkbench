@@ -81,7 +81,9 @@ function S:OpenCodeMenu(input)
     local text = item.source
     items[#items + 1] = { text = item.name, action = function() self:Insert(text, target) end }
    end
-   if #items == 0 then self:ShowLibrary(target) else open(items) end
+   if #items > 0 then open(items)
+   elseif self.panel and input == self.panel.code then self.panel.message:SetText(L.textSnippetEmpty)
+   else self:ShowLibrary(target) end
   end },
   { text = L.helperModule, action = function()
    local items = {}
@@ -97,6 +99,7 @@ function S:OpenCodeMenu(input)
  if input == addon.Query.Console.input then
   entries[#entries + 1] = { text = L.goToDefinition .. ' (F12)', action = function() addon.Navigation:Go(target) end }
   if addon.Navigation:CanBack() then entries[#entries + 1] = { text = L.navigationBack .. addon.ShortcutText(' (Alt+Left)'), action = function() addon.Navigation:Back() end } end
+  entries[#entries + 1] = { text = L.macroify, action = function() if valid() then W:ShowMacro() end end }
  end
  open(entries)
 end

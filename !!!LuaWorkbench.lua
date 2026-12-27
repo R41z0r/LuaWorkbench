@@ -26,12 +26,13 @@ function Workspace:Initialize()
  db.minimap = db.minimap or { hide = db.showMinimap == false }
  db.showMinimap = nil
  self.db = db
- if db.options.restoreDrafts == false then self:DiscardSessionDrafts() end
+ if db.options.restoreDrafts == false then self:DiscardSessionDrafts()
+ else self:PruneBreakpoints() end
  if not next(db.drafts) and not next(db.snippets) then self:New() end
 end
 
 function Workspace:HidePanels(except)
- for _, panel in ipairs({ addon.KnowledgeBase and addon.KnowledgeBase.panel or false, self.optionsFrame or false, self.syntaxFrame or false, self.helpFrame or false,
+ for _, panel in ipairs({ addon.KnowledgeBase and addon.KnowledgeBase.panel or false, self.macroPanel or false, self.optionsFrame or false, self.syntaxFrame or false, self.helpFrame or false,
   addon.Automation and addon.Automation.panel or false,
   addon.Snippets and addon.Snippets.panel or false, addon.Navigation and addon.Navigation.snapshot or false,
  }) do if panel and panel ~= except then panel:Hide() end end
@@ -86,8 +87,12 @@ end
 
 function Workspace:New()
  self:Capture()
- self.db.serial = self.db.serial + 1
- local id = tostring(self.db.serial)
+ local db, id = self.db
+ repeat
+  db.serial = self:NextSerial(db.serial)
+  id = tostring(db.serial)
+ until not (db.snippets[id] or db.drafts[id] or db.autoRun[id] or db.helperModules[id] or db.clearOnRun[id]
+  or db.folderBySnippet[id] or (type(db.startupDebug) == 'table' and db.startupDebug.id == id))
  self.db.drafts[id] = { name = L.newSnippet .. ' ' .. id, source = '' }
  self.db.selected = id
  if self.selectedFolder and self.db.folders[self.selectedFolder] then
@@ -273,6 +278,7 @@ function Workspace:RefreshTree()
 end
 
 function Workspace:Select(id)
+ if self.macroPanel then self.macroPanel:Hide() end
  if addon.Automation.panel then addon.Automation.panel:Hide() end
  self:EndRename(false)
  if self.contextMenu then self.contextMenu:Hide() end
@@ -332,7 +338,8 @@ function Workspace:RunShortcut(key)
  if key ~= 'F5' or not self.window or not self.window:IsShown() or self.db.options.runWithF5 == false then return false end
  if IsControlKeyDown() or IsShiftKeyDown() or (_G.IsAltKeyDown and IsAltKeyDown()) or (_G.IsMetaKeyDown and _G.IsMetaKeyDown()) then return false end
  local active = self.window:IsMouseOver()
- for _, box in ipairs({ Console.input.editBox, self.output.editBox, self.snippetSearch, self.findText, self.renameInput or self.snippetSearch, addon.Automation.controls and addon.Automation.controls.event or self.snippetSearch }) do
+ local controls = addon.Automation.controls
+ for _, box in ipairs({ Console.input.editBox, self.output.editBox, self.snippetSearch, self.findText, self.renameInput or self.snippetSearch, controls and controls.event, controls and controls.units }) do
   if box:HasFocus() then active = true end
  end
  if not active and not self.f5Held then return false end
@@ -498,10 +505,7 @@ function Workspace:Build()
   UI:KeyboardPropagation(window, true)
   self:EndRename(false)
   if self.contextMenu then self.contextMenu:Hide() end
-  if addon.Automation.panel then addon.Automation.panel:Hide() end
-  for _, panel in ipairs({ addon.KnowledgeBase and addon.KnowledgeBase.panel or false, self.optionsFrame or false, self.helpFrame or false, self.syntaxFrame or false, addon.Snippets and addon.Snippets.panel or false, addon.Navigation and addon.Navigation.snapshot or false }) do
-   if panel then panel:Hide() end
-  end
+  self:HidePanels()
   self:Capture(); GameTooltip:Hide()
   window:StopMovingOrSizing()
   self:SaveGeometry('window')
@@ -581,6 +585,7 @@ function Workspace:Build()
  local input = Console.input
  input.changed = function(text)
   local sourceChanged = Console.source ~= text
+  if self.macroPanel and self.macroPanel.source and self.macroPanel.source ~= text then self.macroPanel:Hide() end
   Console.source, Console.lastError = text, nil
   if sourceChanged and addon.DebugUI then addon.DebugUI:SourceChanged(text) end
   self:Capture()
@@ -639,14 +644,27 @@ function Workspace:Build()
  maximize:SetPoint('TOPRIGHT', -6, -2)
  local search = UI:Button(input.frame, 'search', L.findCode .. addon.ShortcutText('  (Ctrl+F)'), function() self:OpenFind() end)
  search:SetPoint('RIGHT', maximize, 'LEFT', -2, 0)
- local format = UI:Button(input.frame, '{}', L.queryLuaFormat .. addon.ShortcutText(' (Shift+Alt+F)'), function() addon.Query.Editor:FormatInput(input) end)
- format:SetPoint('RIGHT', search, 'LEFT', -2, 0)
+ local formatLabel = L.queryLuaFormat .. addon.ShortcutText(' (Shift+Alt+F)')
+ local function formatCode() addon.Query.Editor:FormatInput(input) end
+ local format = UI:Button(input.frame, '{}', formatLabel, formatCode)
+ self.formatButton, self.searchButton = format, search
  local play = UI:Button(input.frame, 'play', L.queryLuaRun .. addon.ShortcutText('  (Ctrl+Enter)'), function() self:Run() end, { 0.4, 0.88, 0.58, 1 })
+ self.macroButton = UI:Button(input.frame, 'dropdown', L.queryLuaFormat .. ' / ' .. L.macroify, function()
+  self:OpenMenu(self.macroButton, {
+   { text = formatLabel, action = formatCode },
+   { text = L.macroify, action = function() self:ShowMacro() end },
+  }, nil, 168)
+  self.contextMenu:ClearAllPoints()
+  self.contextMenu:SetPoint('TOPRIGHT', self.macroButton, 'BOTTOMRIGHT', 0, -3)
+ end)
+ self.macroButton:SetWidth(16)
+ self.macroButton:SetPoint('RIGHT', search, 'LEFT', -2, 0)
  play:SetPoint('RIGHT', format, 'LEFT', -2, 0)
  self.runButton = play
  input.label:SetPoint('TOPRIGHT', input.frame, 'TOP', -10, -34)
  input.label:SetWordWrap(false)
  addon.Automation:BuildControls(input.frame)
+ self:UpdateMacroButton()
  local findBar = CreateFrame('Frame', nil, input.frame)
  self.findBar = findBar
  findBar:SetSize(480, 32)

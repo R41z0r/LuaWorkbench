@@ -17,6 +17,27 @@ function A:Refresh()
  if addon.DebugUI then addon.DebugUI:HideTooltip(nil, 'api-settings') end
 end
 
+-- A unit event passes the unit as its first argument. The event name alone
+-- can't distinguish PLAYER_FLAGS_CHANGED from PLAYER_LOGIN or UNIT_DIED.
+function A:IndexUnitEvents(events)
+ local flags = {}
+ for _, info in ipairs(events) do
+  local first = info.Payload and info.Payload[1]
+  if info.LiteralName then flags[info.LiteralName] = first ~= nil and type(first.Type) == 'string' and first.Type:match('^UnitToken') ~= nil end
+ end
+ self.unitEvents = flags
+end
+
+-- The catalog also documents methods. An unqualified widget method is
+-- never a global, even when a global function shares its name.
+function A:IndexedName(info)
+ local system = info.System
+ local namespace = system and system.Namespace
+ if namespace and namespace ~= '' then return namespace .. '.' .. info.Name, namespace end
+ if system and system.Type and system.Type ~= 'System' then return end
+ return info.Name
+end
+
 function A:Load(force)
  if (not force and not self:Enabled()) or self.ready or self.loading then return end
  -- Avoid first-load work during combat. A later editor opening retries failed loads.
@@ -34,14 +55,12 @@ function A:Load(force)
  end
  if docs and type(docs.functions) == 'table' and #docs.functions > 0 then
   self.docs = docs
+  self:IndexUnitEvents(docs.events or {})
   for _, info in ipairs(docs.functions) do
-   local namespace = info.System and info.System.Namespace
-   local owner, name = _G, info.Name
-   if namespace and namespace ~= '' then
-    owner = rawget(_G, namespace)
-    name = namespace .. '.' .. name
-   end
-   if not (_G.issecretvalue and _G.issecretvalue(owner)) and type(owner) == 'table' then
+   local name, namespace = self:IndexedName(info)
+   local owner = _G
+   if namespace then owner = rawget(_G, namespace) end
+   if name and not (_G.issecretvalue and _G.issecretvalue(owner)) and type(owner) == 'table' then
     local value = rawget(owner, info.Name)
     if not (_G.issecretvalue and _G.issecretvalue(value)) and type(value) == 'function' then self.index[name] = info end
    end

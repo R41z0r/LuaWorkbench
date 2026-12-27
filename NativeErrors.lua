@@ -32,7 +32,7 @@ function native:GetLatestErrorID() return latest and tostring(latest) end
 function native:GetSessionId() return 0 end
 function native:GetErrorByID(id) return byID[id] end
 function native:IsReady() return self.enabled == true end
-function native:GetConfig() return db.mode, db.saveSessions ~= false, db.configRevision or 0, db.saveRevision or 0 end
+function native:GetConfig() return db.mode, db.saveSessions == true, db.configRevision or 0, db.saveRevision or 0 end
 
 function native:Subscribe(id, callback)
  subscribers[id] = callback
@@ -93,17 +93,16 @@ local function refresh(changed)
 end
 
 function native:Configure(mode, saveSessions, revision, saveRevision)
- mode = mode or 'auto'
  if mode ~= 'auto' and mode ~= 'on' and mode ~= 'off' then return false end
- local changed = db.mode ~= mode or db.saveSessions ~= (saveSessions ~= false)
+ local changed = db.mode ~= mode or db.saveSessions ~= (saveSessions == true)
  if db.mode ~= mode then
   self.failed = nil
   db.configRevision = revision or math.max(_G.time(), (db.configRevision or 0) + 1)
  elseif revision then db.configRevision = revision end
- if db.saveSessions ~= (saveSessions ~= false) then
+ if db.saveSessions ~= (saveSessions == true) then
   db.saveRevision = saveRevision or revision or math.max(_G.time(), (db.saveRevision or 0) + 1)
  elseif saveRevision then db.saveRevision = saveRevision end
- db.mode, db.saveSessions = mode, saveSessions ~= false
+ db.mode, db.saveSessions = mode, saveSessions == true
  refresh(changed)
  return true
 end
@@ -113,12 +112,17 @@ end
 function native:Merge(mode, save, revision, saveRevision)
  local current, keep, currentRev, keepRev = self:GetConfig()
  revision, saveRevision = tonumber(revision) or 0, tonumber(saveRevision) or 0
- if current and (currentRev > revision or (currentRev == revision and mode ~= 'off')) then
+ if current and (mode == nil or currentRev > revision or (currentRev == revision and mode ~= 'off')) then
   mode, revision = current, currentRev
  end
  -- A damaged mode does not invalidate a readable history preference.
- if (current or db.saveSessions ~= nil) and (keepRev > saveRevision or (keepRev == saveRevision and save ~= false)) then
+ if db.saveSessions ~= nil and (save == nil or keepRev > saveRevision or (keepRev == saveRevision and save ~= false)) then
   save, saveRevision = keep, keepRev
+ end
+ -- Keep an independent storage decision while waiting for a capture mode.
+ if mode == nil then
+  if type(save) == 'boolean' then db.saveSessions, db.saveRevision = save, saveRevision end
+  return
  end
  if mode == 'off' and current ~= 'off' then self:Clear() end
  self:Configure(mode, save, revision, saveRevision)
@@ -145,7 +149,7 @@ function native:ImportSessions(callback)
 end
 
 local function archive()
- if not latest or native.temporary or db.saveSessions == false or db.mode == 'off' then return end
+ if not latest or native.temporary or db.saveSessions ~= true or db.mode == 'off' then return end
  if db.mode == 'auto' and not native.enabled and not native.failed then return end
  -- Further SCRIPT_ERROR events can arrive during other logout handlers.
  -- Both possible owners retain this exact session table. Keep its newest
@@ -282,7 +286,7 @@ SlashCmdList.LUAWORKBENCHCAPTURE = function(input)
  local command = input:lower():match('^%s*(%S*)')
  local L = addon.L
  if command == 'on' or command == 'off' or command == 'auto' then
-  native:Configure(command, db.mode ~= nil and db.saveSessions ~= false, nil, db.saveRevision or 0)
+  native:Configure(command, db.saveSessions == true, nil, db.saveRevision or 0)
  elseif command == 'save' then
   local value = input:lower():match('^%s*save%s+(%S+)%s*$')
   if db.mode and (value == 'on' or value == 'off') then native:Configure(db.mode, value == 'on') end
@@ -307,6 +311,6 @@ SlashCmdList.LUAWORKBENCHCAPTURE = function(input)
   print(L.status:format(state, #entries, native.failures, native.callbackFailures))
   if native.temporary then print(L.temporary) end
   print('/lwerrors on / off / auto / latest / list / status')
-  print('/lwerrors save on / off  (' .. (db.mode and db.saveSessions ~= false and L.active or L.inactive) .. ')')
+  print('/lwerrors save on / off  (' .. (db.mode and db.saveSessions == true and L.active or L.inactive) .. ')')
  end
 end

@@ -152,7 +152,7 @@ end
 function Console:GetLinePosition(source, cursor)
  local cache = self.linePositionCache
  if not cache or cache.source ~= source then
-  cache = {source=source, starts={0}}
+  cache = {source=source, starts={0}, count=addon.Workspace:CharacterCount(source)}
   local position = source:find("\n", 1, true)
   while position do
    cache.starts[#cache.starts+1] = position
@@ -180,12 +180,15 @@ function Console:UpdateEditorLabel()
   position = " - " .. string.format(L["cursorPosition"], current, characters + 1)
 	end
  local workspace = addon.Workspace
- local dirty = workspace and workspace.dirty
- local showText = dirty and workspace.db.options.dirtyText
- self.input.label:SetPoint('TOPLEFT', self.input.frame, 'TOPLEFT', 12, -34)
- -- Keep the dirty state alongside the code position, away from the window footer.
-	self.input.label:SetText(L["queryLuaCode"] .. (addon.Query.Editor:IsReadOnly(self.input) and (" - " .. L.debugWriteProtected) or "") .. position .. (showText and (" - " .. L.unsaved) or "") .. (line and (" - " .. string.format(L["queryLuaErrorLine"], line)) or ""))
-	self.input.label:SetTextColor(1, line and 0.3 or 0.8, line and 0.3 or 0.9)
+ local count = self.input.editBox and self.linePositionCache.count or workspace:CharacterCount(self.source or '')
+ local parts = { L.queryLuaCode .. position, L.characterCount:format(count) }
+ if line then parts[#parts + 1] = L.queryLuaErrorLine:format(line) end
+ if addon.Query.Editor:IsReadOnly(self.input) then parts[#parts + 1] = L.debugWriteProtected end
+ if workspace.dirty and workspace.db.options.dirtyText then parts[#parts + 1] = L.unsaved end
+ local label = self.input.label
+ label:SetPoint('TOPLEFT', self.input.frame, 'TOPLEFT', 12, -34)
+ label:SetText(table.concat(parts, ' - '))
+ self.input.label:SetTextColor(1, line and 0.3 or 0.8, line and 0.3 or 0.9)
 end
 
 function Console:ShowError()
@@ -410,7 +413,7 @@ function Console:DetachLineNumbers()
 end
 
 -- A fresh Blizzard dump context keeps routing local to this invocation.
-function Console:Dump(value, startKey, prefix, writer)
+local function dumpValue(self, value, startKey, prefix, writer)
  if type(_G.DevTools_CreateDumpContext) ~= "function" or type(_G.DevTools_RunDump) ~= "function" then
   error(L.queryLuaUnavailable, 2)
  end
@@ -423,18 +426,9 @@ function Console:Dump(value, startKey, prefix, writer)
  end
  -- Dump traversal is synchronous. Restore the shared cutoff even on errors.
  local cutoff = _G.DEVTOOLS_MAX_ENTRY_CUTOFF
- local previousBatch = self.dumpBatch
- local firstLine, firstCharacter = #self.lines, self.characters
- self.dumpBatch = true
  _G.DEVTOOLS_MAX_ENTRY_CUTOFF = 0
  local ok, failure = pcall(_G.DevTools_RunDump, value, context)
  _G.DEVTOOLS_MAX_ENTRY_CUTOFF = cutoff
- self.dumpBatch = previousBatch
- -- Keep enough room for a complete dump until Output is cleared. Ordinary
- -- output still uses a bounded buffer, including after a failed dump.
- self.dumpLineLimit = math.max(self.dumpLineLimit or 0, #self.lines - firstLine)
- self.dumpCharacterLimit = math.max(self.dumpCharacterLimit or 0, self.characters - firstCharacter)
- self:TrimOutput()
  if not ok then error(failure, 0) end
  local db = addon.Workspace and addon.Workspace.db
  if hasSecret and db and db.options.secretDumpChat and type(_G.DevTools_Dump) == "function" then
@@ -443,12 +437,36 @@ function Console:Dump(value, startKey, prefix, writer)
  end
 end
 
-function Console:DumpArguments(prefix, ...)
+local function dumpArguments(self, prefix, ...)
  local count = select('#', ...)
  for index = 1, count do
   local value = select(index, ...)
-  self:Dump(value, count > 1 and ('arg[' .. index .. ']') or nil, prefix)
+  dumpValue(self, value, count > 1 and ('arg[' .. index .. ']') or nil, prefix)
  end
+end
+
+-- Reserve space for the complete invocation, including all arguments and any
+-- nested dumps. A failed traversal must leave normal output trimming enabled.
+local function dumpBatch(self, write, ...)
+ if self.dumpBatch then return write(self, ...) end
+ local firstLine, firstCharacter = #self.lines, self.characters
+ self.dumpBatch = true
+ local ok, failure = pcall(write, self, ...)
+ self.dumpBatch = nil
+ if ok then
+  self.dumpLineLimit = math.max(self.dumpLineLimit or 0, #self.lines - firstLine)
+  self.dumpCharacterLimit = math.max(self.dumpCharacterLimit or 0, self.characters - firstCharacter)
+ end
+ self:TrimOutput()
+ if not ok then error(failure, 0) end
+end
+
+function Console:Dump(value, startKey, prefix, writer)
+ dumpBatch(self, dumpValue, value, startKey, prefix, writer)
+end
+
+function Console:DumpArguments(prefix, ...)
+ dumpBatch(self, dumpArguments, prefix, ...)
 end
 
 function Console:Run(source)

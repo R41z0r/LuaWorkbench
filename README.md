@@ -7,8 +7,12 @@ LuaWorkbench is a Lua editor for World of Warcraft. Write and run code in-game, 
 The editor includes syntax highlighting, code search, and a separate output panel for printed messages, return values and errors. You can also search through all your saved snippets, including their code.
 
 - Run code with the Play button, **Ctrl+Enter**, or **F5**.
+- Check the character count next to the line and column. Each Unicode code point and each line break counts once.
+- Click **{}** to format code. Choose **Macroify Code** from the adjacent arrow or the editor’s right-click menu to preview a single-line `/run` macro. Hide the arrow under **Options → Editor → Show macro menu**.
+- The preview removes comments, separates statements with semicolons and counts the prefix toward the 255-character limit. It leaves the original script untouched. You can copy the full text even if it is too long.
+- **Run macro** in the preview sends that exact line to WoW outside combat if it fits. This runs real code and uses WoW’s script permissions. It does not create a saved macro. Workbench helpers and script globals are unavailable, and ordinary `print` output goes to chat.
 - Save with **Ctrl+S**, recover drafts after a reload, or return to the last saved version.
-- Run saved scripts at startup, login or on a WoW event you choose.
+- Run saved scripts at startup, login or on a WoW event you choose. In **Script Settings → Custom events**, enter a unit event such as `UNIT_SPELLCAST_START` and optional units such as `player, target`. The shortcut buttons append units. Use `party*` for `party1` through `party4`, `raid*` for all 40 raid slots, or combine ranges like `player, raid5-10`. Slots can be empty. Leave the unit field blank to listen without a filter. Use the gear beside an existing event to change its filter.
 - Adjust fonts, indentation, bracket completion and the output limit in Options.
 - Resize the window, give the code editor more space, or minimize it while you play.
 

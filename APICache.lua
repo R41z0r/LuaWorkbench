@@ -12,7 +12,7 @@ local function cacheKey()
  if not (codec and codec.SerializeCBOR and codec.DeserializeCBOR and codec.CompressString
   and codec.DecompressString and codec.EncodeBase64 and codec.DecodeBase64) then return end
  local version, build, _, interface = _G.GetBuildInfo()
- return table.concat({ 2, _G.WOW_PROJECT_ID, version, build, interface, _G.GetLocale() }, ':')
+ return table.concat({ 4, _G.WOW_PROJECT_ID, version, build, interface, _G.GetLocale() }, ':')
 end
 
 local function encode(data)
@@ -85,16 +85,15 @@ local function build(api, key)
     end
     page[#page + 1] = row
     if group == 'functions' then
-     local ns = info.System and info.System.Namespace
-     local name = ns and ns ~= '' and ns .. '.' .. info.Name or info.Name
+     local name = api:IndexedName(info)
      -- Negative ordinals mark functions absent when the sorted list was built.
-     functions[name] = api.index[name] and i or -i
+     if name then functions[name] = api.index[name] and i or -i end
     end
    end
    pages[#pages + 1] = encode(page)
   end
  end
- cache.header = encode({ functions = functions, names = addon.Autocomplete:Names() })
+ cache.header = encode({ functions = functions, names = addon.Autocomplete:Names(), unitEvents = api.unitEvents })
  return cache
 end
 
@@ -147,17 +146,17 @@ local function restore(cache)
   for name in pairs(seen) do names[#names + 1] = name end
   table.sort(names)
  end
- return index, names, kinds
+ return index, names, kinds, header.unitEvents
 end
 
 function Cache:Restore(api)
  local db = addon.Workspace.db
  local cache, key = db.apiCache, cacheKey()
  if not key or type(cache) ~= 'table' or cache.key ~= key then return false end
- local ok, index, names, kinds = pcall(restore, cache)
+ local ok, index, names, kinds, unitEvents = pcall(restore, cache)
  if not ok then db.apiCache = nil; return false end
  self.pages, self.decoded = cache.pages, {}
- api.index, api.ready = index, true
+ api.index, api.ready, api.unitEvents = index, true, unitEvents
  api:Refresh()
  local completion = addon.Autocomplete
  completion.names, completion.nameKinds, completion.revision = names, kinds, api.revision

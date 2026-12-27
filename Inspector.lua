@@ -260,6 +260,8 @@ function I:Show(value, label, keepHistory)
  if not keepHistory then self.history = {} end
  W:Show()
  if not self.panel then self:Build() end
+ -- The editor and detached output also use DIALOG and have nested controls.
+ self.panel:SetFrameLevel(math.max(W.window:GetFrameLevel(), C.input.editBox:GetFrameLevel(), C.output.editBox:GetFrameLevel()) + 40)
  self.target = addon.Snippets:Capture(C.input)
  self.root = self:Node(label or self:Text(value), value, self:Path(value))
  self.root.open = true; self:Expand(self.root)

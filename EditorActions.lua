@@ -36,13 +36,13 @@ function A:Move(source, cursor, direction, duplicate, selectionStart, selectionE
   if first == 0 then return source, cursor, bounds(first,hasNewline) end
   local previous = (source:sub(1, first-1):match('.*\n()') or 1)-1
   local above = source:sub(previous+1, first-1)
-  return source:sub(1, previous) .. line .. '\n' .. above .. (hasNewline and '\n' or '') .. source:sub(last+1), previous+column, bounds(previous,true)
+  return source:sub(1, previous) .. line .. '\n' .. above .. (hasNewline and '\n' or '') .. source:sub(last+1), previous+column, bounds(previous,true), first, first+#line
  end
  if not hasNewline then return source, cursor, bounds(first,hasNewline) end
  local nextEnd = source:find('\n', last+1, true) or #source
  local nextNewline = nextEnd > last and source:sub(nextEnd,nextEnd)=='\n'
  local below = source:sub(last+1, nextNewline and nextEnd-1 or nextEnd)
- return source:sub(1,first) .. below .. '\n' .. line .. (nextNewline and '\n' or '') .. source:sub(nextEnd+1), first+#below+1+column, bounds(first+#below+1,nextNewline)
+ return source:sub(1,first) .. below .. '\n' .. line .. (nextNewline and '\n' or '') .. source:sub(nextEnd+1), first+#below+1+column, bounds(first+#below+1,nextNewline), first, first+#line
 end
 
 function A:Selection(input)
@@ -268,7 +268,11 @@ function A:Key(input, key)
   local block = state.lineBlock
   if block and (block.source ~= source or block.actualCursor ~= cursor or block.selectionStart ~= first or block.selectionEnd ~= last) then block = nil end
   if block then first, last, cursor = block.logicalStart, block.logicalEnd, block.logicalCursor end
-  local text, position, moved = self:Move(source,cursor,key=='UP' and -1 or 1,shift,first,last,block)
+  local direction = key=='UP' and -1 or 1
+  local text, position, moved, from, through = self:Move(source,cursor,direction,shift,first,last,block)
+  if from and input == addon.Query.Console.input and addon.Debugger then
+   addon.Debugger:MoveBreakpoints(addon.Workspace.current, source, text, from, through, direction)
+  end
   E:SetSource(input,text,position)
   state.actionLock, state.actionCursor = math.min(position,#text), math.min(position,#text)
   if first and last and first ~= last then

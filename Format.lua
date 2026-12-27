@@ -7,6 +7,7 @@ function Console:Format(value, colorSecrets)
 	local ok, text = pcall(tostring, value)
 	if not ok then return "<unprintable>" end
 	if _G.issecretvalue and _G.issecretvalue(text) then return hidden end
+	if type(text) ~= "string" then return "<unprintable>" end
 	return (text:sub(1, 4000):gsub("\t", "    "))
 end
 
