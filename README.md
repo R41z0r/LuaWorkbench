@@ -69,10 +69,7 @@ Provide a label and a positive duration in seconds. Use `countdown:SetLabel(text
 ## Development
 
 ```sh
-luacheck --no-color -q .
-python3 scripts/check_lua_upvalues.py .
-python3 scripts/validate_project.py
-python3 scripts/validate_archive.py --build dev-local .release/LuaWorkbench-dev-local.zip
+python3 scripts/check_changes.py --archive .release/LuaWorkbench-dev-local.zip
 ```
 
 `Localization.lua` and `CaptureLocale.lua` each contain eleven translations. When adding or changing text, update every locale in the same change. The checks verify matching keys and alphabetical ordering. See [CONTRIBUTING.md](CONTRIBUTING.md).

@@ -1,0 +1,27 @@
+name: Validate LuaWorkbench
+description: Check all tracked Lua and verify the shared three-addon archive
+inputs:
+  version:
+    description: Package version
+    default: dev-ci
+  archive:
+    description: ZIP destination
+    default: .release/LuaWorkbench.zip
+runs:
+  using: composite
+  steps:
+    - name: Test change selection
+      shell: bash
+      run: python3 -B scripts/test_check_changes.py
+    - name: Install validation tools
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y lua5.1 liblua5.1-0-dev luarocks
+        sudo luarocks --lua-version=5.1 install luacheck 1.2.0-1
+    - name: Validate source and package
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        ARCHIVE: ${{ inputs.archive }}
+      run: python3 scripts/check_changes.py --luac luac5.1 --tag "$VERSION" --archive "$ARCHIVE"

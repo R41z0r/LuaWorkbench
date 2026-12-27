@@ -3,36 +3,58 @@ on:
   push:
     tags: ['*']
 permissions:
-  contents: write
+  contents: read
 concurrency:
   group: publish-${{ github.repository }}
   cancel-in-progress: false
 jobs:
-  publish:
+  build:
+    timeout-minutes: 10
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
         with:
-          fetch-depth: 0
+          persist-credentials: false
       - name: Prepare shared release notes
         env:
           RELEASE_TAG: ${{ github.ref_name }}
         run: python3 scripts/prepare_release.py "$RELEASE_TAG"
-      - name: Install validation tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y lua5.1 luarocks
-          sudo luarocks install luacheck
-      - name: Validate source
-        run: |
-          find . -name '*.lua' -not -path './.git/*' -exec luac5.1 -p {} +
-          luacheck --no-color -q .
-          python3 scripts/check_lua_upvalues.py .
-          python3 scripts/validate_project.py
-      - name: Verify the three-addon package before publishing
+      - uses: ./.github/actions/validate
+        with:
+          version: ${{ github.ref_name }}
+          archive: .release/LuaWorkbench.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-package
+          path: |
+            .release/LuaWorkbench.zip
+            .release-notes/github.md
+            PACKAGE_CHANGELOG.md
+          include-hidden-files: true
+          if-no-files-found: error
+  publish:
+    needs: build
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-package
+          path: ${{ runner.temp }}/verified
+      - name: Verify the downloaded package and notes against the tag
         env:
           RELEASE_TAG: ${{ github.ref_name }}
-        run: python3 scripts/validate_archive.py --build "$RELEASE_TAG" "$RUNNER_TEMP/LuaWorkbench.zip"
+        run: |
+          python3 scripts/prepare_release.py "$RELEASE_TAG"
+          cmp PACKAGE_CHANGELOG.md "$RUNNER_TEMP/verified/PACKAGE_CHANGELOG.md"
+          cmp .release-notes/github.md "$RUNNER_TEMP/verified/.release-notes/github.md"
+          python3 scripts/validate_archive.py "$RELEASE_TAG" "$RUNNER_TEMP/verified/.release/LuaWorkbench.zip"
       - name: Check publisher configuration
         env:
           CF_API_KEY: ${{ secrets.CURSE_API_TOKEN }}
@@ -59,18 +81,9 @@ jobs:
           WOWI_API_TOKEN: ${{ secrets.WOWI_API_TOKEN }}
           GITHUB_OAUTH: ${{ secrets.GITHUB_TOKEN }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERIFIED_ZIP: ${{ runner.temp }}/verified/.release/LuaWorkbench.zip
           LUAWORKBENCH_TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           bash .bigwigs-packager/release.sh -m .pkgmeta -r "$GITHUB_WORKSPACE/.release" -n "LuaWorkbench-{project-version}"
           gh release edit "$LUAWORKBENCH_TAG" --notes-file .release-notes/github.md
-      - name: Preserve generated notes and packages
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-artifacts
-          path: |
-            .release-notes/
-            .release/*.zip
-          include-hidden-files: true
-          if-no-files-found: ignore

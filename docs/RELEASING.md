@@ -1,6 +1,6 @@
 # Releases
 
-The repository starts private. Pushing a version tag publishes one shared package to CurseForge, Wago and WoWInterface and attaches it to a GitHub release. Do not push release tags until the code and metadata are ready for public distribution.
+Pushing a version tag publishes one shared package to CurseForge, Wago and WoWInterface and attaches it to a GitHub release. Do not push release tags until the code and metadata are ready for public distribution.
 
 ## Setup
 
@@ -17,7 +17,7 @@ Original project code and artwork use MIT. Bundled libraries retain their own te
 
 The preparation script rejects missing, duplicate or empty tag sections and generates identical package and GitHub notes. Each addon has one matching TOC for Retail, Forever and TBC. The editor TOC carries the publisher IDs. All three manifests must agree on interface versions and package version.
 
-The pinned packager reads the editor metadata. Immediately before upload, the workflow’s packager patch replaces the flat export with a verified ZIP built from the three source manifests. The ZIP contains sibling folders `!!!LuaWorkbench`, `!!!LuaWorkbench_Capture` and `!!!LuaWorkbench_Diagnostics`. Each includes its own license. Both UI addons include the launcher, libraries, library notices and icon. The editor folder also holds the shared release notes. The validator compares the complete file list and each file’s contents with the checkout.
+The read-only build job validates the sources and creates one ZIP from all three manifests. It stores the ZIP and both sets of notes in the verified-package artifact. Only the publish job has write access and publisher credentials. It verifies the downloaded notes and ZIP against the tag. The pinned packager reads the editor metadata and replaces its flat export with that same ZIP, verifying it again immediately before upload. The ZIP contains sibling folders `!!!LuaWorkbench`, `!!!LuaWorkbench_Capture` and `!!!LuaWorkbench_Diagnostics`. Each includes its own license. Both UI addons include the launcher, libraries, library notices and icon. The editor folder also holds the shared release notes. The validator compares the complete file list and each file’s contents with the checkout.
 
 To check a tagged package locally, substitute the exact changelog version in these commands.
 
