@@ -257,6 +257,7 @@ end
 function A:Run(id, snippet, event, ...)
  -- The debugger owns event delivery for its snapshot; never run the saved script twice.
  if addon.Debugger and ((addon.Debugger.armed and addon.Debugger.scriptId == id) or addon.Debugger.startupOwnedId == id) then return end
+ if W.IsMacroSource and W:IsMacroSource(snippet.source, snippet.language or 'auto') then return end
  if self.running[id] or not snippet.source:find('%S') then return end
  self.running[id] = true
  -- Formatting and output run outside the script's own error handler.

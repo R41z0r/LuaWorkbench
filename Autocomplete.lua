@@ -304,6 +304,20 @@ end
 
 function A:Update(input, manual, signatureOnly)
  if not self:Enabled(input) or not input.editBox:HasFocus() then self:Hide(); return end
+ local source = input:GetText()
+ if addon.MacroBuilder and addon.Workspace:IsMacroSource(source) then
+  local cursor = input.editBox:GetCursorPosition()
+  self:Hide()
+  self.signature, self.signatureCall = nil, nil
+  self.lastSource, self.lastCursor, self.lastScript = source, cursor, addon.Workspace.current
+  if signatureOnly then return end
+  local items, start = addon.MacroBuilder:Complete(source, cursor, self.limit)
+  if #items == 0 then return end
+  self.context = { source=source, cursor=cursor, start=start, macro=true }
+  self.input, self.selected, self.items = input, 1, items
+  self:Draw()
+  return
+ end
  if not addon.APIHelp.ready and not self.loadTried then self.loadTried = true; addon.APIHelp:Load(true) end
  local context = self:Context(input:GetText(), input.editBox:GetCursorPosition(), not manual)
  if not context then self:Hide(); return end
@@ -323,7 +337,7 @@ end
 -- Reuse scope data at the original position, never shifted future declarations.
 function A:Refine(input, source, cursor)
  local old = self.context
- if self.input ~= input or not old or old.apiRevision ~= addon.APIHelp.revision or self.lastScript ~= addon.Workspace.current
+ if self.input ~= input or not old or old.macro or old.apiRevision ~= addon.APIHelp.revision or self.lastScript ~= addon.Workspace.current
   or not self.panel or not self.panel:IsShown() or source == old.source then return false end
  local prefix = source:sub(1,cursor):match('([%a_][%w_%.:]*)$') or ''
  local start = cursor - #prefix

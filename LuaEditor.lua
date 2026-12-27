@@ -826,6 +826,8 @@ function Editor:SetSource(input, source, cursor, preservePairs)
 end
 
 function Editor:FormatInput(input)
+ if addon.Workspace and addon.Workspace.IsMacroSource and input == addon.Query.Console.input
+  and addon.Workspace:IsMacroSource(input:GetText()) then return addon.Workspace:ShowMacro() end
  local text, cursor = self:Format(input:GetText(), input.editBox:GetCursorPosition())
  self:SetSource(input, text, cursor)
 end

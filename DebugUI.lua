@@ -49,6 +49,7 @@ _G.SlashCmdList.LUAWORKBENCHHOVER = function(message) U:HoverTraceCommand(messag
 
 function U:Start(events)
  if not W.current then return end
+ if W:IsMacroSource(C.input:GetText()) then return W:ShowMacro() end
  if addon.DebugProbe.armed then addon.DebugProbe:Stop() end
  local names, seen = {}, {}
  if events then

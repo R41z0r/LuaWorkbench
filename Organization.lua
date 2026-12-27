@@ -122,7 +122,7 @@ function W:RevertSaved(id)
  local saved = self.db.snippets[id]
  if not saved then return end
  self:EndRename(false)
- self.db.drafts[id] = { name = saved.name, source = saved.source }
+ self.db.drafts[id] = { name = saved.name, source = saved.source, language = saved.language }
  if self.current == id then
   -- Do not recapture the current editor over the restored snapshot in Select.
   self.current = nil

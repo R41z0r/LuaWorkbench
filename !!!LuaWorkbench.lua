@@ -73,14 +73,15 @@ function Workspace:IsSnippetDirty(id)
  local draft, saved = self.db.drafts[id], self.db.snippets[id]
  if not draft then return false end
  local source = self:NormalizeSource(draft.source)
- if not saved then return source ~= '' end
+ if not saved then return source ~= '' or draft.language ~= nil end
+ if draft.language ~= saved.language then return true end
  return draft.name ~= saved.name or source ~= self:NormalizeSource(saved.source)
 end
 
 function Workspace:Capture()
  if self.selecting or not self.current or not self.currentName then return end
  local name, source = self.currentName, self:StoreSource(Console.source or '')
- self.db.drafts[self.current] = { name = name, source = source }
+ self.db.drafts[self.current] = { name = name, source = source, language = self.language }
  self.dirty = self:IsSnippetDirty(self.current)
  self:UpdateStatus()
 end
@@ -114,7 +115,7 @@ function Workspace:Save()
  local name = draft.name:match('^%s*(.-)%s*$')
  if name == '' then name = L.newSnippet .. ' ' .. self.current end
  draft.name = name
- self.db.snippets[self.current] = { name = name, source = draft.source }
+ self.db.snippets[self.current] = { name = name, source = draft.source, language = draft.language }
  self.currentName = name
  addon.Automation:Refresh()
  self:Capture()
@@ -128,7 +129,7 @@ function Workspace:SaveAll()
    local name = draft.name:match('^%s*(.-)%s*$')
    if name == '' then name = L.newSnippet .. ' ' .. id end
    draft.name = name
-   self.db.snippets[id] = { name = name, source = draft.source }
+   self.db.snippets[id] = { name = name, source = draft.source, language = draft.language }
    if id == self.current then self.currentName = name end
   end
  end
@@ -287,7 +288,7 @@ function Workspace:Select(id)
  if not snippet then return end
  self.selecting = true
  self.current, self.db.selected = id, id
- self.currentName = snippet.name
+ self.currentName, self.language = snippet.name, snippet.language
  self.selectedFolder = self.db.folderBySnippet[id]
  Console.source, Console.lastError = self:NormalizeSource(snippet.source), nil
  Console:SetStatus(nil)
@@ -333,6 +334,11 @@ function Workspace:OpenFind(text)
 end
 
 function Workspace:RunShortcut(key)
+ if self.macroPanel and self.macroPanel:IsVisible() and
+  (self.macroPanel.preview.editBox:HasFocus() or self.macroPanel.name:HasFocus() or
+   (self.macroPanel.picker and self.macroPanel.picker.search:HasFocus())) then
+  return key == 'F5' and self.db.options.runWithF5 ~= false
+ end
  if addon.DebugUI and addon.DebugUI:Shortcut(key) then return true end
  if addon.Navigation and addon.Navigation:Shortcut(key) then return true end
  if key ~= 'F5' or not self.window or not self.window:IsShown() or self.db.options.runWithF5 == false then return false end
@@ -363,9 +369,11 @@ function Workspace:Run(preserveFocus)
   if addon.Debugger.paused then addon.Debugger:Continue() else addon.Debugger:Enqueue(nil) end
   return
  end
+ local source = Console.input:GetText()
+ if self:IsMacroSource(source) then return self:ShowMacro() end
  if self.db.clearOnRun[self.current] then Console:Clear() end
  if not preserveFocus then Console.input:ClearFocus() end
- Console:Run(Console.input:GetText())
+ Console:Run(source)
 end
 
 function Workspace:Layout()
@@ -701,8 +709,9 @@ function Workspace:Build()
   end)
  end)
  divider:SetScript('OnMouseUp', function() divider:SetScript('OnUpdate', nil) end)
+ self:BuildLanguageMenu(window)
  self.status = UI:Text(window, '', 11)
- self.status:SetPoint('BOTTOMLEFT', 14, 11); self.status:SetPoint('BOTTOMRIGHT', -30, 11); self.status:SetHeight(14); self.status:SetWordWrap(false)
+ self.status:SetPoint('BOTTOMLEFT', 14, 11); self.status:SetPoint('BOTTOMRIGHT', -202, 11); self.status:SetHeight(14); self.status:SetWordWrap(false)
  self.dirtyDot = UI:Dot(input.frame, 7); self.dirtyDot:SetPoint('TOPLEFT', 38, -13); self.dirtyDot:Hide()
  local resize = CreateFrame('Button', nil, window)
  resize:SetSize(20, 20); resize:SetPoint('BOTTOMRIGHT')

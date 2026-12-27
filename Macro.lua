@@ -27,8 +27,62 @@ local function separator(left, right)
   or (a:match('[=~<>]') and b == '=')
 end
 
+function W:IsMacroSource(source, language)
+ language = language or self.language
+ if language == 'lua' or language == 'macro' then return language == 'macro' end
+ return source:find('^%s*[/#]') ~= nil
+end
+
+local function macroName() return _G.MACRO or L.macroBuilder end
+
+function W:UpdateLanguage()
+ local macro = self:IsMacroSource(console.source or '')
+ if self.toolbarMacro ~= macro then self:UpdateMacroButton() end
+ local name = macro and macroName() or 'Lua'
+ self.languageButton.label:SetText(self.language and name or L.addonErrorAutomatic .. ' · ' .. name)
+end
+
+function W:BuildLanguageMenu(window)
+ local button = CreateFrame('Button', nil, window)
+ self.languageButton = button
+ button:SetSize(169, 26)
+ button:SetPoint('BOTTOMRIGHT', -25, 4)
+ button.label = UI:Text(button, '', 11)
+ button.label:SetPoint('RIGHT', -21, 0)
+ button.label:SetJustifyH('RIGHT')
+ local arrow = UI:Button(button, 'dropdown', '', function() end)
+ arrow:SetPoint('RIGHT'); arrow:SetWidth(16); arrow:EnableMouse(false)
+ local hover = button:CreateTexture(nil, 'HIGHLIGHT')
+ hover:SetAllPoints(); hover:SetColorTexture(1,1,1,0.08)
+ button:SetScript('OnClick', function()
+  local choices = {}
+  local function option(name, value)
+   choices[#choices+1] = { text=name, selected=self.language == value, action=function()
+    if self.language == value or editor:IsReadOnly(console.input) then return end
+    if self.macroPanel then self.macroPanel:Hide() end
+    addon.Autocomplete:Hide()
+    self.language, console.lastError = value, nil
+    console:SetStatus(nil)
+    console:ShowError()
+    self:Capture()
+    self:RefreshTree()
+   end }
+  end
+  option(L.addonErrorAutomatic, nil)
+  option('Lua', 'lua')
+  option(macroName(), 'macro')
+  self:OpenMenu(button, choices, nil, 154)
+  self.contextMenu:ClearAllPoints()
+  self.contextMenu:SetPoint('BOTTOMRIGHT', button, 'TOPRIGHT', 0, 3)
+ end)
+end
+
 function W:MacroText(source)
  source = self:NormalizeSource(source)
+ -- Language selects the Play action. Only the text determines whether it
+ -- needs conversion, even when the user explicitly selected Macro.
+ if self:IsMacroSource(source, 'auto') then return source end
+ if self.language == 'macro' and not source:find('%S') then return '' end
  if not _G.loadstring then return nil, L.queryLuaUnavailable end
  local valid, message = _G.loadstring(source, '=LuaWorkbench')
  if not valid then return nil, message end
@@ -58,11 +112,16 @@ function W:MacroText(source)
 end
 
 function W:UpdateMacroButton()
- local show = self.db.options.macroButton ~= false
+ local macro = self:IsMacroSource(console.source or '')
+ self.toolbarMacro = macro
+ local show = not macro and self.db.options.macroButton ~= false
+ self.formatButton:SetShown(not macro)
+ self.runButton:SetPoint('RIGHT', macro and self.searchButton or self.formatButton, 'LEFT', -2, 0)
+ self.runButton.tooltipOverride = macro and L.macroBuilder .. addon.ShortcutText('  (Ctrl+Enter)') or nil
  self.macroButton:SetShown(show)
  self.formatButton:SetPoint('RIGHT', show and self.macroButton or self.searchButton, 'LEFT', show and 0 or -2, 0)
- addon.Automation.name:SetPoint('TOPRIGHT', show and -194 or -178, -10)
- if not show and self.macroPanel then self.macroPanel:Hide() end
+ addon.Automation.name:SetPoint('TOPRIGHT', macro and -146 or show and -194 or -178, -10)
+
 end
 
 -- Blizzard_MacroUI limits MacroFrameText to 255 letters, including /run.
@@ -92,12 +151,19 @@ local function createRunButton(panel, close)
  button:GetHighlightTexture():SetVertexColor(1, 1, 1, 0.12)
  UI:Tooltip(button, L.macroRunHint)
  panel.run = button
- panel:SetScript('OnEvent', updateRun)
+ panel.updateRun = updateRun
+ panel:SetScript('OnEvent', function() addon.MacroBuilder:Refresh(panel) end)
+ button:SetScript('PreClick', function()
+  if panel.command ~= W:NormalizeSource(panel.preview:GetText()) or UI:InCombat() then button:SetAttribute('macrotext', nil) end
+ end)
  panel:SetScript('OnHide', function()
+  W.f5Held, panel.pendingFocus = nil, nil
   panel:UnregisterEvent('PLAYER_REGEN_DISABLED')
   panel:UnregisterEvent('PLAYER_REGEN_ENABLED')
   panel.command, panel.source = nil, nil
   updateRun(panel)
+  if panel.contextMenu then panel.contextMenu:Hide() end
+  panel.name:ClearFocus()
   panel.preview:ClearFocus()
  end)
 end
@@ -111,13 +177,16 @@ function W:ShowMacro()
   console:SetStatus(message, true)
   return
  end
+ console.lastError = nil
+ console:SetStatus(nil)
+ console:ShowError()
  local panel = self.macroPanel
  self:HidePanels(panel)
  input:ClearFocus()
  if not panel then
   panel = CreateFrame('Frame', 'LuaWorkbenchMacroPreview', self.window)
   self.macroPanel = panel
-  panel:SetSize(560, 210)
+  panel:SetSize(626, 396)
   panel:SetPoint('CENTER')
   panel:SetFrameLevel(self.window:GetFrameLevel() + 40)
   panel:EnableMouse(true)
@@ -125,12 +194,12 @@ function W:ShowMacro()
   UI:Border(panel, { 0.28, 0.34, 0.43, 1 })
   local close = UI:Button(panel, 'close', _G.CLOSE, function() panel:Hide() end)
   close:SetPoint('TOPRIGHT', -6, -5)
-  local title = UI:Text(panel, L.macroify, 14)
+  local title = UI:Text(panel, L.macroBuilder, 14)
   title:SetPoint('TOPLEFT', 14, -12)
-  local preview = UI:Editor(panel, '', true)
+  local preview = UI:Editor(panel, '', false)
   panel.preview = preview
-  preview.frame:SetPoint('TOPLEFT', 10, -38)
-  preview.frame:SetPoint('BOTTOMRIGHT', -10, 10)
+  preview.frame:SetPoint('TOPLEFT', 10, -77)
+  preview.frame:SetPoint('BOTTOMRIGHT', -10, 116)
   preview.editBox:SetScript('OnEscapePressed', function() panel:Hide() end)
   local copy = UI:Button(preview.frame, 'copy', L.copyOutputHint, function()
    preview:SetFocus()
@@ -138,23 +207,38 @@ function W:ShowMacro()
   end)
   copy:SetPoint('TOPRIGHT', -4, -2)
   createRunButton(panel, close)
+  addon.MacroBuilder:Build(panel, macroLimit)
   _G.UISpecialFrames[#_G.UISpecialFrames + 1] = 'LuaWorkbenchMacroPreview'
  end
- panel.source = source
+ local resume = panel.scriptId == self.current and panel.original == source and panel.initial == text
+ panel.source, panel.original, panel.scriptId, panel.initial = source, source, self.current, text
+ panel.converted = source:find('%S') ~= nil and not self:IsMacroSource(source, 'auto')
  panel:Show()
  local preview = panel.preview
- preview:SetText(text)
- local count = preview.editBox:GetNumLetters() or self:CharacterCount(text)
- local excess = count - macroLimit
- local hint = excess > 0 and L.macroOverLimit:format(excess) or L.copyOutputHint
- preview.label:SetText(count .. '/' .. macroLimit .. '  ·  ' .. hint)
- if excess > 0 then preview.label:SetTextColor(1, 0.42, 0.35)
- else preview.label:SetTextColor(0.78, 0.82, 0.9) end
- panel.command = excess <= 0 and text or nil
+ if not resume then
+  panel.feedback = nil
+  panel.name:SetText('')
+  preview:SetText(text)
+  preview.scrollFrame:SetVerticalScroll(0)
+ end
  panel:RegisterEvent('PLAYER_REGEN_DISABLED')
  panel:RegisterEvent('PLAYER_REGEN_ENABLED')
- updateRun(panel)
- preview.scrollFrame:SetVerticalScroll(0)
- preview:SetFocus()
- preview:HighlightText()
+ addon.MacroBuilder:Refresh(panel)
+ -- Do not route the opening key's native character event into the preview.
+ panel.pendingFocus = nil
+ if self.f5Held then
+  local request = {}
+  panel.pendingFocus = request
+  C_Timer.After(0, function()
+   if panel.pendingFocus ~= request then return end
+   panel.pendingFocus = nil
+   if panel:IsVisible() and not panel.name:HasFocus() and not (panel.picker and panel.picker.search:HasFocus())
+    and not (_G.GetCurrentKeyBoardFocus and _G.GetCurrentKeyBoardFocus()) then
+    preview:SetFocus()
+   end
+  end)
+ else
+  preview:SetFocus()
+ end
+ if not resume then preview:SetCursorPosition(#text) end
 end

@@ -54,6 +54,7 @@ Organization.lua
 Snippets.lua
 Options.lua
 Macro.lua
+MacroBuilder.lua
 Help.lua
 Helpers.lua
 Automation.lua

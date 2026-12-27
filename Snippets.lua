@@ -99,7 +99,11 @@ function S:OpenCodeMenu(input)
  if input == addon.Query.Console.input then
   entries[#entries + 1] = { text = L.goToDefinition .. ' (F12)', action = function() addon.Navigation:Go(target) end }
   if addon.Navigation:CanBack() then entries[#entries + 1] = { text = L.navigationBack .. addon.ShortcutText(' (Alt+Left)'), action = function() addon.Navigation:Back() end } end
-  entries[#entries + 1] = { text = L.macroify, action = function() if valid() then W:ShowMacro() end end }
+  if W:IsMacroSource(target.source) then
+   entries[1] = { text = L.macroBuilder, action = function() if valid() then W:ShowMacro() end end }
+  else
+   entries[#entries + 1] = { text = L.macroify, action = function() if valid() then W:ShowMacro() end end }
+  end
  end
  open(entries)
 end

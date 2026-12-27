@@ -27,7 +27,7 @@ function W:OpenMenu(owner, entries, parent, minWidth)
   menu.measure:SetWordWrap(false); menu.measure:Hide()
   menu.buttons = {}
   local function dismiss()
-   if menu:IsMouseOver() or (parent and parent == owner and owner:IsMouseOver()) then return end
+   if menu:IsMouseOver() or (menu.toggleOwner and menu.toggleOwner:IsMouseOver()) or (parent and parent == owner and owner:IsMouseOver()) then return end
    menu:Hide()
   end
   -- Polling can miss a click that starts and ends between two frames.

@@ -181,7 +181,9 @@ function Console:UpdateEditorLabel()
 	end
  local workspace = addon.Workspace
  local count = self.input.editBox and self.linePositionCache.count or workspace:CharacterCount(self.source or '')
- local parts = { L.queryLuaCode .. position, L.characterCount:format(count) }
+ local kind = workspace:IsMacroSource(self.source or '') and (_G.MACRO or L.macroBuilder) or L.queryLuaCode
+ if workspace.languageButton then workspace:UpdateLanguage() end
+ local parts = { kind .. position, L.characterCount:format(count) }
  if line then parts[#parts + 1] = L.queryLuaErrorLine:format(line) end
  if addon.Query.Editor:IsReadOnly(self.input) then parts[#parts + 1] = L.debugWriteProtected end
  if workspace.dirty and workspace.db.options.dirtyText then parts[#parts + 1] = L.unsaved end
