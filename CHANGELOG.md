@@ -2,8 +2,12 @@
 
 ## [Unreleased]
 
+## [2.0.0-beta4] - 2026-12-27
+
 ### Added
 
+- Choose the output line limit from a dropdown in the output panel.
+- Add support for the Forever 1.60.2 PTR.
 - Filter custom events by unit in Script Settings with shortcuts such as `party*`, `raid*` and `raid5-10`. Automatic runs and event debugging use the same filter.
 - See the character count beside the cursor position and use the menu beside Format Code or right-click in the editor to copy a compact `/run` preview. The preview checks the 255-character limit and lets you run the macro outside combat.
 - Detect multiline WoW macros and let each script override automatic language selection. Build macros with command completion, conditions, a searchable spellbook with icons, drag and drop and templates, then create an account or character macro.
